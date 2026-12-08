@@ -44,6 +44,31 @@ function state(fields: Partial<EvolutionState> = {}): EvolutionState {
 }
 
 describe('asset category workbench', () => {
+  it('scopes personal asset choices and output performance to their explicit owner', () => {
+    const a = { ...asset('private-a', 'PERSONAL_SKILL'), ownerScope: 'USER' as const, ownerUserId: 'user-a' }
+    const b = { ...asset('private-b', 'PERSONAL_SKILL'), ownerScope: 'USER' as const, ownerUserId: 'user-b' }
+    const source = state({ assetCatalog: [a, b], sessions: [
+      { id: 'session-a', userId: 'user-a', title: '个人任务 A', caseIds: [], traceIds: ['trace-a'], turns: [], createdAt: at, updatedAt: at },
+      { id: 'session-b', userId: 'user-b', title: '个人任务 B', caseIds: [], traceIds: ['trace-b'], turns: [], createdAt: at, updatedAt: at }
+    ], traces: [trace('trace-a', { sessionId: 'session-a' }), trace('trace-b', { sessionId: 'session-b' })], assetPerformanceRecords: [
+      performance('valid', a.id, 2, { traceId: 'trace-a' }),
+      performance('wrong-user', a.id, 0, { traceId: 'trace-b' }),
+      performance('other', b.id, 1, { traceId: 'trace-b' })
+    ] })
+    const result = selectAssetCategoryWorkbench(source, { kind: 'PERSONAL_SKILL', ownerUserId: 'user-a' })
+    expect(result.assets.map(item => item.id)).toEqual(['private-a'])
+    expect(result.performance.map(item => item.id)).toEqual(['valid'])
+    expect(result.averageScore).toBe(2)
+    expect(selectAssetCategoryWorkbench(source, { kind: 'PERSONAL_SKILL', ownerUserId: 'missing' }).assets).toEqual([])
+  })
+
+  it('uses the same explicit Skill owner fallback and rejects conflicting personal ownership', () => {
+    const a: AssetCatalogEntry = { ...asset('private', 'PERSONAL_SKILL'), skillId: 'personal-skill', ownerScope: 'USER', ownerUserId: 'wrong-owner' }
+    const source = state({ assetCatalog: [a], skills: [{ id: 'personal-skill', name: '我的 Skill', ownerUserId: 'right-owner', type: 'PERSONAL', category: 'PERSONAL_SKILL', version: '1.0', visibility: 'PRIVATE', generationStatus: 'AVAILABLE', evolutionRecordIds: [], assetIds: [], createdAt: at, updatedAt: at }] })
+    expect(selectAssetCategoryWorkbench(source, { ownerUserId: 'wrong-owner' }).assets).toEqual([])
+    delete a.ownerUserId
+    expect(selectAssetCategoryWorkbench(source, { ownerUserId: 'right-owner' }).assets.map(item => item.id)).toEqual(['private'])
+  })
   it('includes historical execution versions and assets with no evaluations while displaying current deployment separately', () => {
     const source = state({
       assetCatalog: [asset('ppt'), asset('word'), asset('taste', 'TASTE_SKILL')],

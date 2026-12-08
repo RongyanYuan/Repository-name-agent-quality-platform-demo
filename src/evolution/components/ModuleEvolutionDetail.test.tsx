@@ -166,7 +166,7 @@ describe('module evolution secondary detail', () => {
     expect(screen.getByText('自动版本变更，当前归因尚未确认')).toBeInTheDocument()
     expect(screen.getByText('历史记录，不代表当前结论')).toBeInTheDocument()
     rerender(<ModuleEvolutionDetail selection={{ module: { id: 'context-score', moduleLabel: '上文', score: 2 } }} evolution={{ currentPaths: [], historicalPaths: [], summary: '仅证据', contextOnly: true }} />)
-    expect(screen.getByText('上文仅作为证据')).toBeInTheDocument()
+    expect(screen.getByText('上下文进化规则待配置')).toBeInTheDocument()
     expect(screen.queryByText('2.00 / 2')).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: '1 是否可进化' })).not.toBeInTheDocument()
   })

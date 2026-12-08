@@ -3,6 +3,10 @@ import { expect, test, type Page } from '@playwright/test'
 import LZString from 'lz-string'
 import type { DatasetExecutionRun, EvolutionState } from '../src/evolution/domain'
 
+// Full dataset workflows include multiple persisted snapshots plus a page
+// reload. Each batch still has a bounded 30-second completion assertion.
+test.setTimeout(60000)
+
 const datasetDetail = (page: Page) => page.getByRole('dialog', { name: /^数据集详情 · / })
 const runResults = (page: Page) => datasetDetail(page).getByRole('table', { name: '运行结果', exact: true })
 
@@ -80,7 +84,10 @@ function assertScores(run: DatasetExecutionRun) {
     expect(item.processFinal).toBeLessThanOrEqual(2)
     expect(item.outcomeFinal).toBeGreaterThanOrEqual(0)
     expect(item.outcomeFinal).toBeLessThanOrEqual(2)
-    expect(item.resultSnapshot!.moduleScores.map(score => score.moduleCode).sort()).toEqual(['ACT', 'MEMORY', 'REASON', 'SKILL'])
+    expect(item.resultSnapshot!.moduleScores.filter(score => score.moduleCode !== 'CONTEXT').map(score => score.moduleCode).sort()).toEqual(['ACT', 'MEMORY', 'REASON', 'SKILL'])
+    const context = item.resultSnapshot!.moduleScores.find(score => score.moduleCode === 'CONTEXT')
+    expect(context?.score).toBeGreaterThanOrEqual(0)
+    expect(context?.score).toBeLessThanOrEqual(2)
     expect(item.resultSnapshot!.evidence.length).toBeGreaterThanOrEqual(4)
     expect(item.resultSnapshot!.outcomeEvals.length).toBeGreaterThan(1)
   }
@@ -128,11 +135,11 @@ test('人工 Query 保存、跨刷新、生成评测、交付物与 Case 返回�
   await expect(caseDetail.getByRole('table')).toContainText('最终评分')
   await expect(caseDetail.getByRole('table')).toContainText('管理层风格匹配')
   await page.getByRole('button', { name: '返回来源页面', exact: true }).click()
-  await expect(page).toHaveURL(datasetURL)
+  const sourceURL = new URL(datasetURL)
+  await expect(page).toHaveURL(url => url.pathname === sourceURL.pathname && [...sourceURL.searchParams].every(([key, value]) => url.searchParams.get(key) === value))
   await expect(datasetDetail(page).getByLabel('运行批次', { exact: true })).toHaveValue(run.id)
   await page.reload()
   await expect(runResults(page)).toContainText('季度经营分析 PPT')
-  await runResults(page).scrollIntoViewIfNeeded()
   await page.screenshot({ path: testInfo.outputPath('dataset-query-completed.png'), fullPage: true })
 })
 

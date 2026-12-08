@@ -1,12 +1,14 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
+import { StrictMode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { createInitialEvolutionData } from '../data'
 import type { Dataset, EvolutionState } from '../domain'
 import type { EvolutionRepository } from '../repository'
-import { EvolutionProvider } from '../store'
+import { EvolutionProvider, evolutionReducer } from '../store'
 import { DatasetExecutionWorkbench, artifactSnapshotDownload } from './DatasetExecutionWorkbench'
-import { createDatasetExecutionRun } from '../data/datasetExecution'
+import { createDatasetExecutionRun, materializeDatasetExecutionItem } from '../data/datasetExecution'
+import { validateEvolutionState } from '../data/validation'
 
 function fixture(): { state: EvolutionState; dataset: Dataset } {
   const state = createInitialEvolutionData()
@@ -24,7 +26,7 @@ function fixture(): { state: EvolutionState; dataset: Dataset } {
 describe('Dataset execution input controls', () => {
   it('keeps an explicitly requested run configuration open on the initial drawer mount', () => {
     const { state, dataset } = fixture()
-    render(<MemoryRouter><EvolutionProvider initialState={state}><DatasetExecutionWorkbench dataset={dataset} requestKey={1} requestMode="GENERATE_AND_EVALUATE" onNavigateResult={vi.fn()} /></EvolutionProvider></MemoryRouter>)
+    render(<StrictMode><MemoryRouter><EvolutionProvider initialState={state}><DatasetExecutionWorkbench dataset={dataset} requestKey={1} requestMode="GENERATE_AND_EVALUATE" onNavigateResult={vi.fn()} /></EvolutionProvider></MemoryRouter></StrictMode>)
     const dialog = screen.getByRole('dialog', { name: '运行配置' })
     expect(within(dialog).getByLabelText('执行方式')).toHaveValue('GENERATE_AND_EVALUATE')
     expect(within(dialog).getByRole('button', { name: '确认运行' })).toBeDisabled()
@@ -84,5 +86,35 @@ describe('Dataset execution input controls', () => {
     expect(html).toContain('0.00 / 2')
     expect(html).toContain('1.50 / 2')
     expect(artifact.uri).toBe('mock://source-original.pptx')
+  })
+
+  it('finishes a restored batch whose last result was persisted without regenerating any execution', async () => {
+    const initial = fixture()
+    let state = initial.state
+    const dataset = initial.dataset
+    const meta = { actor: '当前用户', reason: '测试最终汇总前的刷新', at: dataset.createdAt }
+    state = evolutionReducer(state, { type: 'ADD_DATASET_QUERY', query: { id: 'finalize-query', datasetId: dataset.id, datasetVersion: dataset.version, query: '生成季度经营管理层 PPT。', verticalScenario: 'PPT', status: 'PENDING', createdBy: '当前用户', createdAt: dataset.createdAt, updatedAt: dataset.updatedAt }, meta })
+    const run = createDatasetExecutionRun(state, { id: 'finalize-run', datasetId: dataset.id, mode: 'GENERATE_AND_EVALUATE', scope: 'ALL', actor: '当前用户', at: dataset.createdAt })
+    state = evolutionReducer(state, { type: 'CREATE_DATASET_RUN', run, meta })
+    state = evolutionReducer(state, { type: 'START_DATASET_RUN', runId: run.id, meta })
+    const result = materializeDatasetExecutionItem(state, run, run.items[0], dataset.createdAt)
+    state = evolutionReducer(state, { type: 'APPLY_DATASET_RUN_ITEM_RESULT', runId: run.id, itemId: run.items[0].id, result, meta })
+    expect(state.datasetExecutionRuns?.[0].status).toBe('RUNNING')
+    expect(state.datasetExecutionRuns?.[0].items[0].status).toBe('COMPLETED')
+    expect(validateEvolutionState(state)).toEqual([])
+    const traceIds = state.traces.map(trace => trace.id)
+    const snapshot = JSON.stringify(state.datasetExecutionRuns?.[0].items[0])
+    let persisted = state
+    const repository: EvolutionRepository = { load: () => state, reset: () => state, save(next) { persisted = structuredClone(next) } }
+    render(<MemoryRouter><EvolutionProvider repository={repository}><DatasetExecutionWorkbench dataset={dataset} onNavigateResult={vi.fn()} /></EvolutionProvider></MemoryRouter>)
+    expect(screen.getByRole('button', { name: '跑结果 & 评测' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '仅评测已有结果' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '继续未完成批次' }))
+    await waitFor(() => expect(persisted.datasetExecutionRuns?.[0].status).toBe('COMPLETED'))
+    expect(persisted.traces.map(trace => trace.id)).toEqual(traceIds)
+    expect(persisted.datasetExecutionRuns).toHaveLength(1)
+    expect(JSON.stringify(persisted.datasetExecutionRuns?.[0].items[0])).toBe(snapshot)
+    expect(screen.queryByRole('button', { name: '继续未完成批次' })).not.toBeInTheDocument()
+    expect(validateEvolutionState(persisted)).toEqual([])
   })
 })

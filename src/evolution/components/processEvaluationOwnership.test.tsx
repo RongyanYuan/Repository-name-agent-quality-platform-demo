@@ -54,7 +54,7 @@ describe('process evaluation belongs to one module presentation', () => {
     expect(onNavigate).toHaveBeenCalledWith(expect.objectContaining({ kind: 'evidence', id: 'evidence-ppt-recall' }))
   })
 
-  it('does not create independent Context scores or silently assign an unlinked result to Reason', () => {
+  it('shows supplied Context dimensions without inventing a missing automatic score or assigning unlinked results to Reason', () => {
     const data = buildCaseAnalysisDataFromEvolution(createInitialEvolutionData())
     const original = data.cases.find(item => item.id === 'case-ppt-management')!
     const record = {
@@ -63,9 +63,10 @@ describe('process evaluation belongs to one module presentation', () => {
       processEvals: [{ ...original.processEvals[0], id: 'unlinked-process', moduleCode: undefined, observationId: undefined, evidenceIds: [], dimension: '未归属维度', score: 0.3, autoReason: '独立记录尚无模块关联' }],
     }
     render(<CaseEvaluations record={record} data={data} onBackToTrace={() => undefined} />)
-    const context = screen.getByText('上文', { exact: true }).closest('tr')!
-    expect(within(context).queryByText('1.40 / 2')).not.toBeInTheDocument()
-    expect(within(context).queryByRole('button', { name: /细项评分|人工复核/ })).not.toBeInTheDocument()
+    const context = screen.getByText('上下文', { exact: true }).closest('tr')!
+    expect(within(context).getByText('未评分')).toBeInTheDocument()
+    fireEvent.click(within(context).getByRole('button', { name: '查看 上下文 细项评分' }))
+    expect(within(screen.getByLabelText('上下文 细项评分')).getByText('1.40 / 2')).toBeInTheDocument()
     expect(screen.getByText('未关联模块')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '查看 未关联模块 细项评分' }))
     expect(screen.getByText('未归属维度')).toBeInTheDocument()

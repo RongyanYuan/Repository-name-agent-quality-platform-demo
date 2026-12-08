@@ -185,7 +185,7 @@ describe('Office Agent self-evolution app integration', () => {
     ['decision', '/experiments?decisionId=gate-window-2026w35', 'gate-window-2026w35'],
     ['release', '/releases?releaseId=release-agent-3-0-0', 'release-agent-3-0-0'],
     ['skill', '/assets-skills?skillId=skill-ppt-builder', 'skill-ppt-builder'],
-    ['asset', '/assets-skills?assetId=asset-executive-template', 'asset-executive-template'],
+    ['asset', '/assets-skills?assetId=asset-executive-template', 'asset-catalog-skill-ppt-builder'],
     ['rule', '/rules?ruleId=rule-repeat-count', 'rule-repeat-count']
   ])('opens the %s owning context from a stable typed deep link', async (_kind, path, id) => {
     clearEvolutionStorage()

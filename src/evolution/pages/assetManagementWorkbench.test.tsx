@@ -104,14 +104,14 @@ describe('资产管理工作台', () => {
     })
     const table = await screen.findByRole('table', { name: '分类资产表现' })
     expect(within(table).getAllByRole('row')).toHaveLength(5)
-    for (const header of ['资产名称', '当前版本', '当前状态', '窗口产物均分（0–2）', '评测产物', '进化项', '贡献 Trace', '最近更新']) {
+    for (const header of ['资产名称', '当前版本', '当前状态', '窗口产物均分（0–2）', '评测产物', '进化项', '驱动进化的关联 Trace', '最近更新']) {
       expect(within(table).getByRole('columnheader', { name: header })).toBeVisible()
     }
     for (const name of ['PPT Builder', 'Spreadsheet Analyst', 'Word Builder', 'Canvas Builder']) {
       expect(within(table).getByRole('cell', { name: new RegExp(name) })).toBeVisible()
     }
     const metrics = screen.getByRole('region', { name: '类别总览指标' })
-    for (const label of ['资产数', '产物平均分', '已评测产物', '进化项数', '贡献 Trace']) expect(within(metrics).getByText(label, { exact: true })).toBeVisible()
+    for (const label of ['资产数', '产物平均分', '已评测产物', '进化项数', '驱动进化的关联 Trace']) expect(within(metrics).getByText(label, { exact: true })).toBeVisible()
     const chart = screen.getByRole('img', { name: '类别产物平均分历史' })
     expect(chart).toHaveTextContent('评分（0–2）')
     expect(chart).toHaveTextContent('时间')

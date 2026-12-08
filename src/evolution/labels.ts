@@ -25,7 +25,7 @@ export function governanceLabel(value: string): string {
     MANUAL_REVIEW: '人工复核', REJECT: '拒绝', CANARY: '灰度', OBSERVING: '观察中', ROLLED_BACK: '已回滚',
     ALGORITHM_BADCASE: '算法 Badcase', TASTE_LIBRARY: '品味库队列', PERSONAL_SKILL_PLANNING: '个人 Skill 二期规划', ISSUE_CLUSTER: '问题簇',
     Auto: '自动评测', 'Auto Eval': '自动评测', 'User Feedback': '用户反馈', 'System Error': '系统错误', 'Manual Review': '人工复核',
-    Memory: '记忆', Skill: 'skill', Context: '上文',
+    Memory: '记忆', Skill: 'skill', Context: '上下文',
     PASS: 'PASS', FAIL: 'FAIL', DERIVED_FAIL: '派生失败', UNKNOWN: 'UNKNOWN', 'N/A': 'N/A'
   }
   return labels[value] ?? value

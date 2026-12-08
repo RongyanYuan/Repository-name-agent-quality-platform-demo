@@ -288,7 +288,8 @@ export function selectBatchStatistics(state: EvolutionState, batchId: string): B
   if (!batch) return emptyBatchStatistics(batchId)
   const packages = (state.tracePackages ?? []).filter((item) => item.batchId === batchId)
   const counts = packages.reduce((summary, item) => {
-    if (item.status === 'EVALUATED') summary.successCount += 1
+    if (item.status === 'EVALUATED' && (item.processCoverage === 'PARTIAL' || item.outcomeCoverage === 'PARTIAL')) summary.partialCount += 1
+    else if (item.status === 'EVALUATED') summary.successCount += 1
     else if (item.status === 'PARTIAL') summary.partialCount += 1
     else if (item.status === 'FAILED') summary.failedCount += 1
     else summary.pendingCount += 1

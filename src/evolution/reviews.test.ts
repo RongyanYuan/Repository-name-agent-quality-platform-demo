@@ -57,15 +57,25 @@ describe('Trace module human review revisions', () => {
     }
   })
 
-  it('rejects wrong Trace, automatic revision, Context scoring and unsupported derived links', () => {
+  it('rejects wrong Trace, automatic revision and unsupported derived links', () => {
     for (const patch of [{ traceId: 'wrong-trace' }, { automaticRevisionId: 'obsolete' }, { auxiliaryVerdict: 'DERIVED_FAIL' }]) {
       const item = review(patch)
       item.score.evidence.derivedFromModule = undefined
       expect(() => evolutionReducer(item.state, item.action)).toThrow()
     }
-    const item = review()
+  })
+
+  it('reviews Context independently while preserving automatic score and frozen reports', () => {
+    const item = review({ humanScore: 2, auxiliaryVerdict: 'PASS' })
     item.score.moduleCode = 'CONTEXT'
-    expect(() => evolutionReducer(item.state, item.action)).toThrow(/证据/)
+    item.score.moduleLabel = '上下文'
+    item.score.score = 0
+    item.score.scoreScale = '0-2'
+    const original = structuredClone(item.state)
+    const updated = evolutionReducer(item.state, item.action)
+    expect(updated.moduleReviews?.at(-1)).toMatchObject({ humanScore: 2, moduleScoreId: item.score.id, automaticSnapshot: { score: 0, scoreScale: '0-2' } })
+    expect(updated.gateDecisions).toEqual(original.gateDecisions)
+    expect(updated.tracePackages.find(pkg => pkg.id === item.pkg.id)?.moduleScores.find(score => score.id === item.score.id)).toMatchObject({ score: 0, humanScore: 2 })
   })
 
   it('deduplicates a repeated review id and rejects reuse for a different revision', () => {

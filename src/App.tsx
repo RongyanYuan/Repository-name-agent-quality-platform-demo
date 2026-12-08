@@ -173,6 +173,7 @@ function RoutedCasesPage() {
     <EvolutionCasesPage
       evolutionState={caseScopedState}
       detailEvolutionState={state}
+      initialPackageId={params.get('packageId') ?? undefined}
       initialCaseId={linkedCaseId}
       initialTraceId={linkedTraceId}
       initialObservationId={params.get('observationId') ?? undefined}

@@ -37,7 +37,7 @@ export const NAV_ITEMS: NavigationItem[] = [
   { path: '/overview', label: '治理总览', shortLabel: '总览', description: '产物结果、资产进化与过程表现', icon: LayoutDashboard },
   { path: '/cases', label: 'Case / Trace 分析', shortLabel: 'Case', description: '从线上任务定位 Trace、Evidence 与治理进度', icon: ListTree },
   { path: '/datasets-evaluations', label: '数据集与评测', shortLabel: '数据评测', description: '按治理对象、固定源版本与归因管理数据集和评测历史', icon: ClipboardCheck },
-  { path: '/assets-skills', label: '资产管理', shortLabel: '资产', description: '资产版本、产物表现、Trace 贡献与进化历史', icon: Sparkles },
+  { path: '/assets-skills', label: '资产管理', shortLabel: '资产', description: '资产版本、产物表现、关联 Trace 与进化历史', icon: Sparkles },
   { path: '/rules', label: '规则配置', shortLabel: '规则', description: '按资产与归因配置准出、分流和聚类规则', icon: SlidersHorizontal }
 ]
 

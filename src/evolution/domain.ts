@@ -73,7 +73,7 @@ export type AlgorithmBadcaseStatus = 'CANDIDATE' | 'CONFIRMED' | 'REJECTED' | 'R
 export type BadcaseQueueKind = 'ALGORITHM' | 'AGENT' | 'TASTE' | 'PERSONAL_SKILL' | 'DIRECT_FIX'
 
 export const TRACE_MODULE_LABELS: Record<TraceEvaluationModuleCode, string> = {
-  REASON: 'Reason', MEMORY: '记忆', CONTEXT: '上文', SKILL: 'skill', ACT: 'Act', TOOL: 'Tool', OUTCOME: 'Outcome/产物'
+  REASON: 'Reason', MEMORY: '记忆', CONTEXT: '上下文', SKILL: 'skill', ACT: 'Act', TOOL: 'Tool', OUTCOME: 'Outcome/产物'
 }
 export type EvaluationVerdict = 'PASS' | 'FAIL' | 'UNKNOWN' | 'NOT_APPLICABLE'
 export type EvaluationSource = 'AUTOMATIC' | 'HUMAN'
@@ -208,7 +208,7 @@ export interface ObservationLog extends EntityBase {
   traceId: Id
   caseId: Id
   sequence: number
-  nodeType: 'Reason' | 'Memory' | 'Skill' | 'Tool' | 'Act' | 'Artifact'
+  nodeType: 'Reason' | 'Memory' | 'Context' | 'Skill' | 'Tool' | 'Act' | 'Artifact'
   name: string
   input: string
   output: string
@@ -581,6 +581,8 @@ export interface SkillVersionInfo extends EntityBase {
 
 export interface Skill extends EntityBase {
   name: string; type: 'OFFICIAL' | 'PERSONAL' | 'SYSTEM'; version: string; visibility: 'PRIVATE' | 'PUBLIC'
+  /** Authored personal ownership; absent on unbound legacy Skills. */
+  ownerUserId?: Id
   evolutionRecordIds: Id[]; assetIds: Id[]; generationStatus: 'AVAILABLE' | 'PLANNED' | 'NOT_APPLICABLE'
   category?: SkillCategory
   /** Skill versions only; Agent release versions never belong to this catalog. */
@@ -608,6 +610,7 @@ export interface AssetCatalogEntry extends EntityBase {
   description: string
   status: AssetCatalogStatus
   ownerScope: 'SYSTEM' | 'TEAM' | 'USER'
+  ownerUserId?: Id
   skillId?: Id
   legacyAssetId?: Id
   currentVersionId?: Id
@@ -652,6 +655,9 @@ export interface AssetPerformanceRecord extends EntityBase {
 export interface AssetEvolutionContribution extends EntityBase {
   assetId: Id
   assetVersionId: Id
+  /** Legacy assetVersionId identifies the source, never an inferred result. */
+  sourceAssetVersionId?: Id
+  resultAssetVersionId?: Id
   evolutionRecordId: Id
   attributionId: Id
   attributionLabel: string

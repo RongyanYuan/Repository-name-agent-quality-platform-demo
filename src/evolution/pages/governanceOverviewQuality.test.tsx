@@ -29,7 +29,14 @@ describe('治理总览三个业务大盘', () => {
     expect(screen.getByRole('link', { name: '查看资产管理' })).toHaveAttribute('href', expect.stringContaining('/assets-skills'))
   })
 
-  it('过程效率覆盖四类产物，质量使用 PRD 模块且上文不单独计分', () => {
+  it('删除待进化项整卡，保留其他四个资产指标', () => {
+    renderOverview()
+    expect(screen.queryByText('待进化项', { exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByText('触发条件已确认、尚未发布')).not.toBeInTheDocument()
+    for (const label of ['已进化资产', '进化项', '关联 Trace', '进化后线上产物平均分']) expect(screen.getByText(label, { exact: true })).toBeVisible()
+  })
+
+  it('过程效率覆盖四类产物，质量展示五个独立计分模块与整体均分', () => {
     renderOverview()
     const efficiency = within(screen.getByRole('table', { name: '按产物类型的过程效率' }))
     const quality = within(screen.getByRole('table', { name: '按产物类型的过程质量' }))
@@ -37,8 +44,9 @@ describe('治理总览三个业务大盘', () => {
       expect(efficiency.getByRole('rowheader', { name: new RegExp(type) })).toBeVisible()
       expect(quality.getByRole('columnheader', { name: type })).toBeVisible()
     }
-    for (const module of ['记忆', 'skill', 'Reason', 'Act']) expect(quality.getByRole('row', { name: new RegExp(`^${module}\\s`) })).toBeVisible()
-    expect(quality.queryByRole('row', { name: /^上文\s|^上下文\s/ })).not.toBeInTheDocument()
-    expect(screen.getByText(/上文作为证据，不独立计分/)).toBeVisible()
+    expect(quality.getByRole('columnheader', { name: '整体' })).toBeVisible()
+    for (const module of ['记忆', '上下文', 'skill', 'Reason', 'Act']) expect(quality.getByRole('rowheader', { name: module })).toBeVisible()
+    expect(screen.queryByText(/上文作为证据，不独立计分/)).not.toBeInTheDocument()
+    expect(screen.getByText(/上下文.*真实评分标准.*待配置/)).toBeVisible()
   })
 })

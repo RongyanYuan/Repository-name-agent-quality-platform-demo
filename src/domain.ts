@@ -304,6 +304,8 @@ export interface EvalResult {
   judgeVersion: string
   /** v2 normalized fields (the auto/human fields above are retained). */
   score?: number
+  /** Legacy records use 0–1; new dataset executions retain explicit 0–2. */
+  scoreScale?: '0-1' | '0-2'
   reason?: string
   rubricEvidence?: RubricEvidence[]
   isRootCause?: boolean

@@ -6,13 +6,14 @@ import type {
   ObservationLog, OutcomeEval, ProcessEval, Session, Trace,
   TraceEvaluationPackage, TraceRating, VerticalScenario
 } from '../domain'
-import { datasetTraceRows } from './traceDataset'
+import { createIdentityResolver } from '../identity'
+import { normalizeSkillVersion } from './skillWorkspace'
 
 const clone = <T,>(value: T): T => structuredClone(value)
 const unique = <T,>(items: T[]) => [...new Set(items)]
-const modules = ['REASON', 'MEMORY', 'SKILL', 'ACT'] as const
+const modules = ['REASON', 'MEMORY', 'CONTEXT', 'SKILL', 'ACT'] as const
 const moduleDimensions: Record<typeof modules[number], string> = {
-  REASON: '没有充分响应用户query的客观诉求', MEMORY: '准确率低', SKILL: 'skill sop错误', ACT: '工具未执行成功'
+  REASON: '没有充分响应用户query的客观诉求', MEMORY: '准确率低', CONTEXT: '上下文模块评分（Mock，真实标准待配置）', SKILL: 'skill sop错误', ACT: '工具未执行成功'
 }
 const outcomeDimensions: Record<VerticalScenario, string[]> = {
   PPT: ['管理层结论与业务行动', '管理层风格匹配', '文件可用性'],
@@ -77,37 +78,78 @@ export function selectDatasetExecutionInputs(
 ): DatasetExecutionInputSnapshot[] {
   const dataset = state.datasets.find(item => item.id === datasetId)
   if (!dataset) return []
-  const existing = datasetTraceRows(state, dataset).filter(row => Boolean(row.case.query.trim())).map(row => {
-    const skillId = row.case.skillIds[0]
-    const skillVersion = row.trace.skillVersion ?? row.package?.skillVersion ?? state.skills.find(item => item.id === skillId)?.version
-    const asset = (state.assetCatalog ?? []).find(item => item.skillId === skillId)
-    const assetVersion = (state.assetVersions ?? []).find(item => item.assetId === asset?.id && item.version === skillVersion)
-    return {
-      id: `trace:${row.trace.id}`, sourceTraceId: row.trace.id, sourceCaseId: row.case.id,
-      query: row.case.query, verticalScenario: row.trace.verticalScenario ?? row.case.verticalScenario ?? 'PPT',
+  // This selector runs in each dataset row. It only needs input membership,
+  // so avoid building the Case / Trace page's full governance projections.
+  const resolve = createIdentityResolver(state)
+  const caseIds = new Set(dataset.caseIds)
+  const cases = new Map(state.cases.filter(record => caseIds.has(record.id)).map(record => [record.id, record]))
+  const memberships = new Map<string, { shared: boolean; traceIds: Set<string> }>()
+  for (const member of state.datasetMemberships ?? []) {
+    if (member.datasetId !== datasetId || member.datasetVersion !== dataset.version || !caseIds.has(member.caseId)) continue
+    const enrollment = memberships.get(member.caseId) ?? { shared: false, traceIds: new Set<string>() }
+    enrollment.shared ||= member.scope === 'CASE_SHARED'
+    for (const traceId of member.traceIds) enrollment.traceIds.add(resolve('trace', traceId))
+    memberships.set(member.caseId, enrollment)
+  }
+  const latestPackages = new Map<string, TraceEvaluationPackage>()
+  for (const pkg of state.tracePackages) {
+    if (!caseIds.has(pkg.caseId)) continue
+    const traceId = resolve('trace', pkg.traceId)
+    const latest = latestPackages.get(traceId)
+    if (!latest || pkg.createdAt > latest.createdAt || (pkg.createdAt === latest.createdAt && pkg.id > latest.id)) latestPackages.set(traceId, pkg)
+  }
+  const skillAssets = new Map((state.assetCatalog ?? []).filter(asset => Boolean(asset.skillId)).map(asset => [asset.skillId!, asset]))
+  const versions = new Map((state.assetVersions ?? []).map(version => [`${version.assetId}:${normalizeSkillVersion(version.version)}`, version]))
+  const existing: DatasetExecutionInputSnapshot[] = []
+  for (const trace of state.traces) {
+    const record = cases.get(trace.caseId)
+    if (!record?.query.trim()) continue
+    const traceId = resolve('trace', trace.id)
+    const enrollment = memberships.get(trace.caseId)
+    // Pre-membership snapshots retain legacy Case-wide coverage.
+    if (enrollment && !enrollment.shared && !enrollment.traceIds.has(traceId)) continue
+    const skillId = record.skillIds[0]
+    const recordedVersion = trace.skillVersion ?? latestPackages.get(traceId)?.skillVersion
+    const skillVersion = recordedVersion ? normalizeSkillVersion(recordedVersion) : undefined
+    const asset = skillId ? skillAssets.get(skillId) : undefined
+    const assetVersion = asset && skillVersion ? versions.get(`${asset.id}:${skillVersion}`) : undefined
+    existing.push({
+      id: `trace:${traceId}`, sourceTraceId: traceId, sourceCaseId: record.id,
+      query: record.query, verticalScenario: trace.verticalScenario ?? record.verticalScenario ?? 'PPT',
       skillId, skillVersion, assetId: asset?.id, assetVersionId: assetVersion?.id
-    } satisfies DatasetExecutionInputSnapshot
-  })
+    })
+  }
+  const runs = (state.datasetExecutionRuns ?? []).filter(run => run.datasetId === datasetId && run.datasetVersion === dataset.version)
+  const generatedQueries = new Map<string, { item: DatasetExecutionItem; at: string; runId: string }>()
+  if (mode === 'EVALUATE_ONLY') for (const run of runs) {
+    if (run.mode !== 'GENERATE_AND_EVALUATE') continue
+    for (const item of run.items) {
+      if (!item.input.sourceQueryId || item.status !== 'COMPLETED' || !item.traceId || !item.caseId) continue
+      const at = item.completedAt ?? run.completedAt ?? run.updatedAt
+      const previous = generatedQueries.get(item.input.sourceQueryId)
+      if (!previous || at > previous.at || (at === previous.at && run.id > previous.runId)) generatedQueries.set(item.input.sourceQueryId, { item, at, runId: run.id })
+    }
+  }
   const queries = (state.datasetQueries ?? []).filter(query => query.datasetId === datasetId && query.datasetVersion === dataset.version && Boolean(query.query.trim()))
   const drafts = mode === 'EVALUATE_ONLY' ? queries.flatMap(query => {
     // Generated outputs are deliberately outside dataset membership. Resolve
     // the latest successful output for this authored input without enrolling
     // it as another source or borrowing the asset's current version.
-    const generated = (state.datasetExecutionRuns ?? [])
-      .filter(run => run.datasetId === datasetId && run.datasetVersion === dataset.version && run.mode === 'GENERATE_AND_EVALUATE')
-      .flatMap(run => run.items.filter(item => item.input.sourceQueryId === query.id && item.status === 'COMPLETED' && item.traceId && item.caseId)
-        .map(item => ({ item, at: item.completedAt ?? run.completedAt ?? run.updatedAt, runId: run.id })))
-      .sort((left, right) => right.at.localeCompare(left.at) || right.runId.localeCompare(left.runId))[0]?.item
+    const generated = generatedQueries.get(query.id)?.item
     if (!generated) return []
-    return [{ ...clone(generated.input), id: `query:${query.id}`, sourceQueryId: query.id, sourceTraceId: generated.traceId, sourceCaseId: generated.caseId }]
+    return [{ ...clone(generated.input), id: `query:${query.id}`, sourceQueryId: query.id, sourceTraceId: resolve('trace', generated.traceId!), sourceCaseId: generated.caseId }]
   }) : queries.map(query => resolveInputAsset(state, {
     id: `query:${query.id}`, sourceQueryId: query.id, query: query.query, verticalScenario: query.verticalScenario,
     assetId: query.assetId, assetVersionId: query.assetVersionId
   }))
-  const completed = new Set((state.datasetExecutionRuns ?? [])
-    .filter(run => run.datasetId === datasetId && run.datasetVersion === dataset.version && run.mode === mode)
-    .flatMap(run => run.items.filter(item => item.status === 'COMPLETED').map(item => item.input.id)))
-  return clone([...existing, ...drafts].filter(input => scope === 'ALL' || !completed.has(input.id)))
+  const completedKey = (input: DatasetExecutionInputSnapshot) => {
+    const id = input.sourceQueryId ? `query:${input.sourceQueryId}` : input.sourceTraceId ? `trace:${resolve('trace', input.sourceTraceId)}` : input.id
+    return mode === 'EVALUATE_ONLY' ? `${id}@${input.sourceTraceId ? resolve('trace', input.sourceTraceId) : ''}` : id
+  }
+  const completed = new Set(runs.filter(run => run.mode === mode)
+    .flatMap(run => run.items.filter(item => item.status === 'COMPLETED')
+      .map(item => completedKey(item.input))))
+  return clone([...existing, ...drafts].filter(input => scope === 'ALL' || !completed.has(completedKey(input))))
 }
 
 export interface CreateDatasetExecutionRunInput {
@@ -146,6 +188,7 @@ function batchGraph(state: EvolutionState, run: DatasetExecutionRun, item: Datas
   const items = run.items.map(candidate => candidate.id === item.id ? item : candidate)
   const traceIds = unique(items.flatMap(candidate => candidate.traceId ?? (run.mode === 'EVALUATE_ONLY' ? candidate.input.sourceTraceId ?? [] : [])))
   const done = items.filter(candidate => candidate.status === 'COMPLETED').length
+  const partial = items.filter(candidate => candidate.status === 'COMPLETED' && candidate.resultSnapshot?.moduleScores.some(score => score.score === undefined)).length
   const failed = items.filter(candidate => candidate.status === 'FAILED').length
   const unfinished = items.length - done - failed
   const batch: EvaluationBatch = {
@@ -153,7 +196,7 @@ function batchGraph(state: EvolutionState, run: DatasetExecutionRun, item: Datas
     status: unfinished ? 'RUNNING' : failed ? done ? 'PARTIAL' : 'FAILED' : 'COMPLETED', traceIds,
     packageIds: items.flatMap(candidate => candidate.packageId ?? []), jobIds: [], evalAgentVersion: run.configSnapshot.evalAgentVersion,
     rubricVersion: run.configSnapshot.rubricVersion, runEnvironment: run.configSnapshot.runEnvironment, createdBy: run.createdBy,
-    stats: { inputTraceCount: traceIds.length, successCount: done, partialCount: 0, failedCount: run.mode === 'EVALUATE_ONLY' ? failed : 0, pendingCount: run.mode === 'EVALUATE_ONLY' ? unfinished : 0 },
+    stats: { inputTraceCount: traceIds.length, successCount: done - partial, partialCount: partial, failedCount: run.mode === 'EVALUATE_ONLY' ? failed : 0, pendingCount: run.mode === 'EVALUATE_ONLY' ? unfinished : 0 },
     startedAt: run.startedAt ?? run.createdAt, completedAt: unfinished ? undefined : at,
     errorReason: failed ? items.filter(candidate => candidate.errorReason).map(candidate => candidate.errorReason).join('；') : undefined
   }
@@ -214,7 +257,7 @@ export function materializeDatasetExecutionItem(state: EvolutionState, run: Data
   const artifacts = generating ? [artifact] : clone(sourceArtifacts)
   const observations: ObservationLog[] = generating ? modules.map((code, moduleIndex) => ({
     ...stamp(`observation-${base}-${code}`), traceId, caseId, sequence: moduleIndex + 1,
-    nodeType: code === 'REASON' ? 'Reason' : code === 'MEMORY' ? 'Memory' : code === 'SKILL' ? 'Skill' : 'Act',
+    nodeType: code === 'REASON' ? 'Reason' : code === 'MEMORY' ? 'Memory' : code === 'CONTEXT' ? 'Context' : code === 'SKILL' ? 'Skill' : 'Act',
     name: `${TRACE_MODULE_LABELS[code]} · 本地 Mock 执行`, input: item.input.query,
     output: `本地 Mock ${TRACE_MODULE_LABELS[code]} 执行日志；不调用真实生成或评测服务。`, status: 'SUCCEEDED',
     skillId: code === 'SKILL' ? item.input.skillId : undefined, toolName: code === 'ACT' ? 'Mock artifact preview' : undefined,
@@ -228,22 +271,27 @@ export function materializeDatasetExecutionItem(state: EvolutionState, run: Data
   const agentVersion = run.configSnapshot.evalAgentVersion
   const rating: TraceRating = { scale: '0-2', rubric: evalVersion, processFinal: score(`${base}:process-final`), outcomeFinal: score(`${base}:outcome-final`), processDimensions: [], outcomeDimensions: [] }
   for (const code of modules) {
-    const observation = observations.find(candidate => candidate.nodeType.toUpperCase() === code) ?? observations[0]
+    const observation = observations.find(candidate => candidate.nodeType.toUpperCase() === code)
+    // Historical results may not contain a Context execution node. A new
+    // evaluation must not borrow Reason's evidence to fabricate that score.
+    if (!observation && code === 'CONTEXT') {
+      moduleScores.push({ ...stamp(`module-score-${base}-CONTEXT`), packageId, caseId, traceId, moduleCode: 'CONTEXT', moduleLabel: TRACE_MODULE_LABELS.CONTEXT, automaticStatus: 'UNKNOWN', scoreScale: '0-2', judgeReason: '来源执行未记录上下文节点，保留未评分；真实评分标准、归因细项与进化门槛待配置。', evalAgentVersion: agentVersion, rubricVersion: evalVersion, evidence: { rootEvidenceIds: [], observationIds: [], logIds: [], artifactIds: artifacts.map(candidate => candidate.id), rubricRule: '上下文评分标准待配置', firstFailure: false, derivedFailure: false, completeness: 'MISSING' } })
+      continue
+    }
+    const scoredObservation = observation ?? observations[0]
     const evaluationId = `process-eval-${base}-${code}`
     const evidenceId = `evidence-${base}-${code}`
     const moduleScoreId = `module-score-${base}-${code}`
     const value = score(`${base}:${code}`)
     const reason = `本地 Mock Eval Agent 返回 ${TRACE_MODULE_LABELS[code]} ${value}/2；依据本次输入和执行节点日志，真实评分档位及进化门槛待配置。`
-    const rubricRule = `${evalVersion}#${code} · 本地 Mock 模块评分 0–2，非业务门禁。`
-    evidence.push({ ...stamp(evidenceId), caseId, traceId, observationId: observation.id, kind: 'LOG', title: `${TRACE_MODULE_LABELS[code]} 评分证据（Mock）`, content: `${reason}\n输入：${item.input.query}\n执行输出：${observation.output}`, source: '本地 Mock Eval Agent' })
-    const bundle: EvaluationEvidenceBundle = { rootEvidenceIds: [evidenceId], observationIds: [observation.id], logIds: [observation.logId], artifactIds: artifacts.map(candidate => candidate.id), inputSummary: item.input.query, outputSummary: reason, rubricRule, firstFailure: false, derivedFailure: false, completeness: 'COMPLETE' }
-    processes.push({ ...stamp(evaluationId), type: 'PROCESS', caseId, traceId, observationId: observation.id, dimension: moduleDimensions[code], evalVersion, score: value, verdict: 'UNKNOWN', evidenceIds: [evidenceId], revisions: [{ id: `automatic-${evaluationId}`, source: 'AUTOMATIC', score: value, scoreScale: '0-2', verdict: 'UNKNOWN', reason, evidenceIds: [evidenceId], evaluator: agentVersion, evaluatedAt: at, evalVersion, evalAgentVersion: agentVersion, rubricRule }] })
+    const rubricRule = `${evalVersion}#${code} · 本地 Mock 模块评分 0–2，真实评分标准及进化门槛待配置，非业务门禁。`
+    evidence.push({ ...stamp(evidenceId), caseId, traceId, observationId: scoredObservation.id, kind: 'LOG', title: `${TRACE_MODULE_LABELS[code]} 评分证据（Mock）`, content: `${reason}\n输入：${item.input.query}\n执行输出：${scoredObservation.output}`, source: '本地 Mock Eval Agent' })
+    const bundle: EvaluationEvidenceBundle = { rootEvidenceIds: [evidenceId], observationIds: [scoredObservation.id], logIds: [scoredObservation.logId], artifactIds: artifacts.map(candidate => candidate.id), inputSummary: item.input.query, outputSummary: reason, rubricRule, firstFailure: false, derivedFailure: false, completeness: 'COMPLETE' }
+    processes.push({ ...stamp(evaluationId), type: 'PROCESS', caseId, traceId, observationId: scoredObservation.id, dimension: moduleDimensions[code], evalVersion, score: value, verdict: 'UNKNOWN', evidenceIds: [evidenceId], revisions: [{ id: `automatic-${evaluationId}`, source: 'AUTOMATIC', score: value, scoreScale: '0-2', verdict: 'UNKNOWN', reason, evidenceIds: [evidenceId], evaluator: agentVersion, evaluatedAt: at, evalVersion, evalAgentVersion: agentVersion, rubricRule }] })
     moduleScores.push({ ...stamp(moduleScoreId), packageId, caseId, traceId, moduleCode: code, moduleLabel: TRACE_MODULE_LABELS[code], automaticRevisionId: `automatic-${evaluationId}`, automaticStatus: 'UNKNOWN', score: value, scoreScale: '0-2', judgeReason: reason, evalAgentVersion: agentVersion, rubricVersion: evalVersion, evidence: bundle })
     rating.processDimensions.push({ id: evaluationId, module: code, dimension: moduleDimensions[code], score: value, scoreId: moduleScoreId })
-    if (generating) observation.evidenceIds.push(evidenceId)
+    if (generating) scoredObservation.evidenceIds.push(evidenceId)
   }
-  // Context remains visible but is never included in numeric module scoring.
-  moduleScores.push({ ...stamp(`module-score-${base}-CONTEXT`), packageId, caseId, traceId, moduleCode: 'CONTEXT', moduleLabel: '上文', automaticStatus: 'N/A', scoreScale: '0-2', judgeReason: '上文需求方案评审后补充；此模块不生成评分。', evalAgentVersion: agentVersion, rubricVersion: evalVersion, evidence: { rootEvidenceIds: [], observationIds: [], logIds: [], artifactIds: [], rubricRule: '待上文的需求方案评审后补充', firstFailure: false, derivedFailure: false, completeness: 'MISSING' } })
   for (const output of artifacts) {
     for (const [dimensionIndex, dimension] of [...outcomeDimensions[item.input.verticalScenario], '产物最终评分'].entries()) {
       const isFinal = dimension === '产物最终评分'
@@ -265,7 +313,8 @@ export function materializeDatasetExecutionItem(state: EvolutionState, run: Data
   processes.push({ ...stamp(processFinalId), type: 'PROCESS', caseId, traceId, observationId: observations[0].id, dimension: '过程最终评分', evalVersion, verdict: 'UNKNOWN', score: rating.processFinal, evidenceIds: [processFinalEvidenceId], revisions: [{ id: `automatic-${processFinalId}`, source: 'AUTOMATIC', score: rating.processFinal, scoreScale: '0-2', verdict: 'UNKNOWN', reason: processFinalReason, evidenceIds: [processFinalEvidenceId], evaluator: agentVersion, evaluatedAt: at, evalVersion, evalAgentVersion: agentVersion, rubricRule: '过程最终分聚合规则待配置；当前为独立 Mock 返回。' }] })
   const skillIds = item.input.skillId ? [item.input.skillId] : []
   const skill = state.skills.find(candidate => candidate.id === item.input.skillId)
-  const pkg: TraceEvaluationPackage = { ...stamp(packageId), batchId: run.evaluationBatchId, caseId, traceId, sessionId, query: item.input.query, agentVersion: generating ? 'mock-office-agent-v1' : sourceTrace!.agentVersion ?? sourceCase!.agentVersion, skillVersion: item.input.skillVersion ?? sourceTrace?.skillVersion, skillIds: generating ? skillIds : [...sourceCase!.skillIds], skillCategory: skill?.category ?? sourceTrace?.skillCategory ?? 'GENERAL', processCoverage: 'COMPLETE', outcomeCoverage: 'COMPLETE', status: 'EVALUATED', moduleScores, findingIds: [], routingDecisionIds: [], routingDeliveryIds: [], badcaseIds: [], revaluationJobIds: [], owner: run.createdBy, rating }
+  const processCoverage = moduleScores.every(module => module.score !== undefined) ? 'COMPLETE' : 'PARTIAL'
+  const pkg: TraceEvaluationPackage = { ...stamp(packageId), batchId: run.evaluationBatchId, caseId, traceId, sessionId, query: item.input.query, agentVersion: generating ? 'mock-office-agent-v1' : sourceTrace!.agentVersion ?? sourceCase!.agentVersion, skillVersion: item.input.skillVersion ?? sourceTrace?.skillVersion, skillIds: generating ? skillIds : [...sourceCase!.skillIds], skillCategory: skill?.category ?? sourceTrace?.skillCategory ?? 'GENERAL', processCoverage, outcomeCoverage: 'COMPLETE', status: 'EVALUATED', moduleScores, findingIds: [], routingDecisionIds: [], routingDeliveryIds: [], badcaseIds: [], revaluationJobIds: [], owner: run.createdBy, rating }
   const result: DatasetExecutionItem = { ...clone(item), status: 'COMPLETED', phase: undefined, caseId, traceId, sessionId, artifactIds: artifacts.map(candidate => candidate.id), evidenceIds: evidence.map(candidate => candidate.id), packageId, processFinal: rating.processFinal, outcomeFinal: rating.outcomeFinal, startedAt: item.startedAt ?? at, completedAt: at, errorReason: undefined, resultSnapshot: { capturedAt: at, processEvals: clone(processes), outcomeEvals: clone(outcomes), moduleScores: clone(moduleScores), evidence: clone(evidence), artifacts: clone(artifacts), rating: clone(rating) } }
   const graph: Partial<EvolutionState> = { processEvals: upsert(state.processEvals, processes), outcomeEvals: upsert(state.outcomeEvals, outcomes), evidence: upsert(state.evidence, evidence), tracePackages: upsert(state.tracePackages, [pkg]), ...batchGraph(state, run, result, at) }
   if (generating) {

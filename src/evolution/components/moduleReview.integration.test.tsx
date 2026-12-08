@@ -26,7 +26,7 @@ describe('current Trace module review UI', () => {
     expect(onReviewHistory).toHaveBeenCalledWith(record.moduleEvaluations!.find((item) => item.moduleCode === 'SKILL')!.id)
   })
 
-  it('separates automatic / human reasons and flags same-verdict score disagreement, with Context evidence only', () => {
+  it('separates automatic / human reasons and permits Context score and review independently', () => {
     const onSelect = vi.fn()
     const onReview = vi.fn()
     render(<ModuleEvaluationMatrix modules={[{ id: 'skill-score', module: 'SKILL', autoStatus: 'PASS', score: 0.5, humanScore: 1.2, humanStatus: 'PASS', judgeReason: '自动说明', humanNote: '人工说明' }, { id: 'context-score', module: 'CONTEXT', score: 0.8, autoStatus: 'PASS' }]} onSelect={onSelect} onReview={onReview} />)
@@ -34,10 +34,11 @@ describe('current Trace module review UI', () => {
     expect(within(row).getByText('自动 / 人工不一致')).toBeInTheDocument()
     expect(within(row).getByText(/自动说明/)).toBeInTheDocument()
     expect(within(row).getByText(/人工说明/)).toBeInTheDocument()
-    const context = screen.getByText('上文', { exact: true }).closest('tr')!
-    expect(within(context).queryByRole('button', { name: /人工复核/ })).not.toBeInTheDocument()
-    expect(within(context).queryByText('1.60 / 2')).not.toBeInTheDocument()
-    expect(within(context).getByRole('button', { name: '查看 上文 Evidence' })).toBeInTheDocument()
+    const context = screen.getByText('上下文', { exact: true }).closest('tr')!
+    fireEvent.click(within(context).getByRole('button', { name: '人工复核 上下文' }))
+    expect(onReview).toHaveBeenCalledWith(expect.objectContaining({ id: 'context-score' }))
+    expect(within(context).getByText('1.60 / 2')).toBeInTheDocument()
+    expect(within(context).getByRole('button', { name: '查看 上下文 Evidence' })).toBeInTheDocument()
   })
 
   it('opens Evidence read-only and never exposes a second hidden override form', () => {
@@ -47,13 +48,14 @@ describe('current Trace module review UI', () => {
     expect(screen.getByText('独立人工说明')).toBeInTheDocument()
   })
 
-  it('keeps explicit 0–2 automatic scores unchanged in Evidence and hides Context scoring', () => {
+  it('keeps explicit 0–2 automatic scores unchanged in Evidence including Context', () => {
     const { rerender } = render(<EvidenceBundleDrawer open onClose={() => undefined} module={{ id: 'score', module: 'SKILL', score: 0.8, scoreScale: '0-2' }} />)
     expect(screen.getAllByText('0.80 / 2')).not.toHaveLength(0)
     expect(screen.queryByText('1.60 / 2')).not.toBeInTheDocument()
     rerender(<EvidenceBundleDrawer open onClose={() => undefined} module={{ id: 'context', module: 'CONTEXT', score: 0.8, scoreScale: '0-2' }} />)
-    expect(screen.queryByText('0.80 / 2')).not.toBeInTheDocument()
-    expect(screen.getByText('上文证据说明')).toBeInTheDocument()
+    expect(screen.getAllByText('0.80 / 2')).not.toHaveLength(0)
+    expect(screen.getByText('评测评分（0–2）')).toBeInTheDocument()
+    expect(screen.getByText(/真实评分标准.*待配置/)).toBeInTheDocument()
   })
 
   it('shows an independent evaluation automatic reason and human reason in separate fields', () => {
@@ -64,5 +66,19 @@ describe('current Trace module review UI', () => {
     fireEvent.click(screen.getByRole('button', { name: '查看 skill 细项评分' }))
     expect(screen.getByText('LLM Judge Reason：自动原始说明')).toBeInTheDocument()
     expect(screen.getByText('人工说明：人工改判说明')).toBeInTheDocument()
+  })
+
+  it('does not fall back to automatic Context score after an explicitly unscored human review', () => {
+    render(<EvidenceBundleDrawer open onClose={() => undefined} module={{ id: 'context-score', moduleCode: 'CONTEXT', score: 2, scoreScale: '0-2', humanStatus: 'UNKNOWN', humanScore: undefined }} />)
+    const scoreSection = screen.getByRole('heading', { name: '评测评分（0–2）' }).closest('section')!
+    expect(within(scoreSection).getAllByText('未评分')).toHaveLength(2)
+    expect(within(scoreSection).getAllByText('2.00 / 2')).toHaveLength(1)
+  })
+
+  it('normalizes a historical Context label in current Evidence without changing its original record', () => {
+    const module = { id: 'old-context', moduleCode: 'CONTEXT', moduleLabel: '上文', score: undefined }
+    render(<EvidenceBundleDrawer open onClose={() => undefined} module={module} />)
+    expect(screen.getByRole('dialog', { name: '上下文 Evidence' })).toBeVisible()
+    expect(module.moduleLabel).toBe('上文')
   })
 })

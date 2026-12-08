@@ -26,7 +26,6 @@ export function validateModuleReviewInput(input: ModuleReviewInput, score: Modul
   if (!input.reason.trim()) throw new Error('复核说明不能为空')
   if (!input.reviewer.trim()) throw new Error('复核人不能为空')
   if (!input.reviewedAt.trim() || Number.isNaN(Date.parse(input.reviewedAt))) throw new Error('复核时间无效')
-  if (score.moduleCode === 'CONTEXT') throw new Error('Context 仅作为证据，不能独立评分')
   if (!['PASS', 'FAIL', 'DERIVED_FAIL', 'UNKNOWN', 'N/A'].includes(input.auxiliaryVerdict)) throw new Error('辅助结论无效')
   if (input.auxiliaryVerdict === 'DERIVED_FAIL' && !score.evidence.derivedFromModule) throw new Error('派生失败必须关联来源模块证据')
   if (input.humanScore !== undefined) {

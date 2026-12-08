@@ -17,6 +17,7 @@ describe('dataset execution atomic mutations', () => {
     expect(after.cases).toEqual(before.cases)
     expect(after.traces).toEqual(before.traces)
     expect(after.datasets.find(item => item.id === dataset.id)?.caseIds).toEqual([])
+    expect(after.datasets.find(item => item.id === dataset.id)?.timeRange).toEqual({ from: at, to: at })
     expect(evolutionReducer(after, { type: 'ADD_DATASET_QUERY', query, meta } as never)).toBe(after)
   })
 

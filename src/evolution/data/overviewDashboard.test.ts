@@ -63,7 +63,7 @@ describe('three-dashboard metric contracts', () => {
     expect(dashboard.assets.postEvolutionAverage).toBeUndefined()
     expect(dashboard.process.efficiency.map(item => item.type)).toEqual(['PPT', 'Word', 'Excel', '生图'])
     expect(dashboard.process.efficiency.every(item => item.ttftAverageMs === undefined && item.tokenAverage === undefined)).toBe(true)
-    expect(dashboard.process.quality.find(item => item.moduleCode === 'CONTEXT')).toMatchObject({ independentScoring: false, sampleCount: 0, average: undefined })
+    expect(dashboard.process.quality.find(item => item.moduleCode === 'CONTEXT')).toMatchObject({ independentScoring: true, sampleCount: 0, average: undefined })
   })
 
   it('uses latest finals and excludes an unscored explicit human result instead of falling back to automatic', () => {
@@ -121,11 +121,39 @@ describe('three-dashboard metric contracts', () => {
     addModule(ppt, 'CONTEXT', 2)
     addModule(word, 'TOOL', 2)
     const process = selectOverviewDashboard(state).process
-    expect(process.quality.map(item => item.label)).toEqual(['记忆', '上文', 'skill', 'Reason', 'Act'])
+    expect(process.quality.map(item => item.label)).toEqual(['记忆', '上下文', 'skill', 'Reason', 'Act'])
     expect(process.quality.find(item => item.moduleCode === 'SKILL')).toMatchObject({ average: 0, sampleCount: 1 })
     expect(process.quality.find(item => item.moduleCode === 'ACT')).toMatchObject({ average: 1.5, sampleCount: 2 })
     expect(process.quality.find(item => item.moduleCode === 'ACT')?.byType.find(item => item.type === 'PPT')?.average).toBe(1)
-    expect(process.quality.find(item => item.moduleCode === 'CONTEXT')?.average).toBeUndefined()
+    expect(process.quality.find(item => item.moduleCode === 'CONTEXT')).toMatchObject({ average: 2, sampleCount: 1 })
+  })
+
+  it('counts independent context zero / one / two, excludes missing and never substitutes Reason', () => {
+    const state = emptyState()
+    for (const [id, value] of [['zero', 0], ['one', 1], ['two', 2], ['missing', undefined]] as const) {
+      addCase(state, id, 'PPT')
+      const pkg = addPackage(state, id)
+      addModule(pkg, 'REASON', 2)
+      if (value !== undefined) addModule(pkg, 'CONTEXT', value)
+    }
+    const row = selectOverviewDashboard(state).process.quality.find(item => item.moduleCode === 'CONTEXT')!
+    expect(row).toMatchObject({ average: 1, sampleCount: 3, traceIds: ['trace-zero', 'trace-one', 'trace-two'] })
+    expect(row.byType.find(item => item.type === 'PPT')).toMatchObject({ average: 1, sampleCount: 3 })
+    expect(row.byType.find(item => item.type === 'Word')).toMatchObject({ average: undefined, sampleCount: 0 })
+  })
+
+  it('uses only version-matched context human review and excludes explicitly unscored reviews', () => {
+    const state = emptyState()
+    addCase(state, 'reviewed')
+    const context = addModule(addPackage(state, 'reviewed'), 'CONTEXT', 0)
+    state.moduleReviews = [{ ...structuredClone(templates.moduleReviews![0]), id: 'context-review', traceId: context.traceId, caseId: context.caseId, packageId: context.packageId, moduleScoreId: context.id, automaticRevisionId: automaticModuleRevisionId(context), humanScore: 2, auxiliaryVerdict: 'PASS', reviewedAt: '2026-10-11T10:00:00Z' }]
+    expect(selectOverviewDashboard(state).process.quality.find(item => item.moduleCode === 'CONTEXT')).toMatchObject({ average: 2, sampleCount: 1 })
+    state.moduleReviews![0].automaticRevisionId += '-stale'
+    expect(selectOverviewDashboard(state).process.quality.find(item => item.moduleCode === 'CONTEXT')).toMatchObject({ average: 0, sampleCount: 1 })
+    state.moduleReviews![0].automaticRevisionId = automaticModuleRevisionId(context)
+    state.moduleReviews![0].humanScore = undefined
+    state.moduleReviews![0].auxiliaryVerdict = 'UNKNOWN'
+    expect(selectOverviewDashboard(state).process.quality.find(item => item.moduleCode === 'CONTEXT')).toMatchObject({ average: undefined, sampleCount: 0 })
   })
 
   it('does not reuse stale module reviews or older packages after a new automatic evaluation', () => {

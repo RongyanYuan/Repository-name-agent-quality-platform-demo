@@ -48,7 +48,8 @@ async function performDatasetRun({ run, commit, getState, adapter = createLocalD
   if (!persisted) throw new Error('运行批次尚未保存，请先创建批次')
   if (terminal(persisted.status)) return
   const meta = (reason: string) => ({ actor: run.createdBy, reason, at: new Date().toISOString() })
-  await commit({ type: 'START_DATASET_RUN', runId: run.id, meta: meta('开始或继续数据集执行') })
+  try {
+    await commit({ type: 'START_DATASET_RUN', runId: run.id, meta: meta('开始或继续数据集执行') })
   for (const planned of persisted.items) {
     const current = getState().datasetExecutionRuns?.find(candidate => candidate.id === run.id)
     const item = current?.items.find(candidate => candidate.id === planned.id)
@@ -64,4 +65,11 @@ async function performDatasetRun({ run, commit, getState, adapter = createLocalD
     await commit({ type: 'APPLY_DATASET_RUN_ITEM_RESULT', runId: run.id, itemId: item.id, result, meta: meta('保存任务结果与评测快照') })
   }
   await commit({ type: 'COMPLETE_DATASET_RUN', runId: run.id, meta: meta('汇总批次运行状态；准出结论独立留存') })
+  } catch (error) {
+    const current = getState().datasetExecutionRuns?.find(candidate => candidate.id === run.id)
+    if (current && !terminal(current.status)) {
+      try { await commit({ type: 'FAIL_DATASET_RUN', runId: run.id, error: error instanceof Error ? error.message : '运行服务未完成', meta: meta('运行服务异常，保留已完成记录') }) } catch { /* preserve original execution error */ }
+    }
+    throw error
+  }
 }

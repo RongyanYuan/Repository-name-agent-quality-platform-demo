@@ -29,11 +29,11 @@ interface EvidenceBundleProps { module?: LooseRecord; evidence?: LooseRecord[]; 
 export function EvidenceBundleDrawer({ open, onClose, module, evidence = [], onNavigateReference, onSaveOverride, onSaveReview, onReview, reviewOpen = false }: EvidenceBundleProps & { open: boolean; onClose: () => void; onSaveOverride?: (patch: LooseRecord) => void; onSaveReview?: (input: ModuleReviewInput) => Promise<void>; onReview?: () => void; reviewOpen?: boolean }) {
   const [editing, setEditing] = useState(false)
   useEffect(() => { setEditing(reviewOpen) }, [module, reviewOpen])
-  const contextOnly = /context|上文/i.test(String(module?.moduleCode ?? module?.module ?? module?.moduleLabel ?? ''))
-  return <DetailDrawer open={open} onClose={onClose} title={`${text(first(module ?? {}, ['moduleLabel', 'module', 'moduleCode']), '模块')} Evidence`} description="自动评测、Rubric 与根证据保持不可变关联；Context Assembly 仅作为证据，不单独计入模块指标。">
+  const isContext = /context|上文|上下文/i.test(String(first(module ?? {}, ['moduleCode', 'module', 'moduleLabel'], '')))
+  return <DetailDrawer open={open} onClose={onClose} title={`${isContext ? '上下文' : text(first(module ?? {}, ['moduleLabel', 'module', 'moduleCode']), '模块')} Evidence`} description="自动评测、Rubric 与根证据保持不可变关联；模块评分统一为 0–2，缺失不补零。">
     <EvidenceBundleContent module={module} evidence={evidence} onNavigateReference={onNavigateReference} />
-    {!contextOnly && (onReview || onSaveReview || onSaveOverride) && <div className="mt-4"><Button onClick={() => onReview ? onReview() : setEditing(true)}>{module?.humanStatus ? '修改复核' : '人工复核'}</Button></div>}
-    {!contextOnly && !onReview && !onSaveReview && !onSaveOverride && <p className="mt-4 text-xs text-muted">只读证据入口；人工评分请在当前 Trace 的评测区复核。</p>}
+    {(onReview || onSaveReview || onSaveOverride) && <div className="mt-4"><Button onClick={() => onReview ? onReview() : setEditing(true)}>{module?.humanStatus ? '修改复核' : '人工复核'}</Button></div>}
+    {!onReview && !onSaveReview && !onSaveOverride && <p className="mt-4 text-xs text-muted">只读证据入口；人工评分请在当前 Trace 的评测区复核。</p>}
     {editing && (onSaveReview || onSaveOverride) && module && <div className="mt-4"><ModuleReviewEditor key={String(module.id)} module={module as unknown as ModuleEvaluationScore} onClose={() => setEditing(false)} onSubmit={async (input) => { if (onSaveReview) await onSaveReview(input); else await onSaveOverride?.({ humanStatus: input.auxiliaryVerdict, humanScore: input.humanScore, humanNote: input.reason, humanUpdatedBy: input.reviewer, humanUpdatedAt: input.reviewedAt }); setEditing(false) }} /></div>}
   </DetailDrawer>
 }
@@ -50,7 +50,7 @@ export function EvidenceBundleContent({ module, evidence = [], onNavigateReferen
     derivedFromModule: stored.derivedFromModule ?? bundle.derivedFromModule,
     artifactId: stored.artifactId ?? list(bundle.artifactIds)[0] }
   const status = text(first(item, ['humanStatus', 'humanVerdict', 'manualStatus', 'status', 'autoStatus', 'verdict']), 'UNKNOWN')
-  const contextOnly = /context|上文/i.test(String(first(item, ['moduleCode', 'module', 'moduleLabel'], '')))
+  const isContext = /context|上文|上下文/i.test(String(first(item, ['moduleCode', 'module', 'moduleLabel'], '')))
   const autoScore = first(item, ['autoScore', 'score'])
   const formattedAuto = formatAutomaticModuleScore({ score: typeof autoScore === 'number' ? autoScore : undefined, scoreScale: item.scoreScale === '0-2' ? '0-2' : '0-1' }, '未评分')
   const evidenceIds = [...new Set([...list(first(item, ['evidenceIds', 'rootEvidenceIds', 'evidenceBundleIds'], [])), ...list(first(item, ['rootEvidenceId', 'evidenceId'], []))])]
@@ -64,11 +64,12 @@ export function EvidenceBundleContent({ module, evidence = [], onNavigateReferen
   return (
       <div className="space-y-5">
         <section className="rounded-lg border border-line bg-slate-50/60 p-4">
-          <SectionHeader title={contextOnly ? '上文证据说明' : '评测评分（0–2）'} actions={!contextOnly ? <span className="font-mono text-sm font-semibold text-accent">{item.humanScore !== undefined || item.human_score !== undefined ? formatNormalizedScoreOutOfTwo(first(item, ['humanScore', 'human_score']), '未评分') : formattedAuto}</span> : undefined} />
+          <SectionHeader title="评测评分（0–2）" actions={<span className="font-mono text-sm font-semibold text-accent">{item.humanStatus !== undefined || item.humanScore !== undefined || item.human_score !== undefined ? formatNormalizedScoreOutOfTwo(first(item, ['humanScore', 'human_score']), '未评分') : formattedAuto}</span>} />
+          {isContext && <p className="mt-2 text-[11px] leading-5 text-muted">上下文独立评分；当前示例为 Mock，真实评分标准、归因细项与进化门槛待配置。</p>}
           <KeyValueGrid className="mt-3" items={[
-            { label: '模块', value: text(first(item, ['moduleLabel', 'module', 'moduleCode'])) },
-            { label: '自动评分（0–2）', value: contextOnly ? '仅作为证据，不单独评分' : formattedAuto },
-            { label: '人工评分（0–2）', value: contextOnly ? '不开放独立评分' : item.humanScore !== undefined || item.human_score !== undefined ? formatNormalizedScoreOutOfTwo(first(item, ['humanScore', 'human_score']), '未评分') : '未复核' },
+            { label: '模块', value: isContext ? '上下文' : text(first(item, ['moduleLabel', 'module', 'moduleCode'])) },
+            { label: '自动评分（0–2）', value: formattedAuto },
+            { label: '人工评分（0–2）', value: item.humanScore !== undefined || item.human_score !== undefined ? formatNormalizedScoreOutOfTwo(first(item, ['humanScore', 'human_score']), '未评分') : item.humanStatus ? '未评分' : '未复核' },
             { label: '辅助判定', value: `${text(first(item, ['autoStatus', 'autoVerdict', 'verdict', 'status']), 'UNKNOWN')} / ${item.humanStatus || item.humanVerdict || item.manualStatus ? status : '未复核'}` },
             { label: 'Eval Agent Version', value: text(first(item, ['evalAgentVersion', 'judgeVersion', 'evalVersion']), '待记录') },
             { label: 'Rubric Version', value: text(first(item, ['rubricVersion', 'rubricVer']), '待记录') }
@@ -100,7 +101,7 @@ export function EvidenceBundleContent({ module, evidence = [], onNavigateReferen
         <section className="rounded-lg border border-line p-4">
           <SectionHeader title="首错与派生关系" />
           <div className="mt-3 flex flex-wrap gap-2">{firstFailure ? <Button variant="ghost" onClick={() => openRef('observation', firstFailure)}>首个失败：{firstFailure}</Button> : <StatusBadge status="First Failure 未记录" label="首个失败未记录" showIcon={false} tone="neutral" />}{derivedFrom ? <StatusBadge status="DERIVED_FAIL" label={`派生自 ${derivedFrom}`} tone="derived" showIcon={false} /> : <StatusBadge status="Root / 独立判定" label="Root / 独立判定" showIcon={false} tone="neutral" />}</div>
-          <p className="mt-2 text-[11px] leading-5 text-muted">如果失败来自 Context Assembly，多轮上下文只会写入 Judge Reason 或 Evidence，不会创建独立 Context 评测指标。</p>
+          <p className="mt-2 text-[11px] leading-5 text-muted">上下文与 Reason 评分分别保留；不会使用其他模块分数替代缺失评分。首错关系以当前评测证据为准，不由分数推断。</p>
         </section>
 
         <section className="rounded-lg border border-line p-4">

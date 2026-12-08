@@ -57,6 +57,7 @@ export function DatasetExecutionWorkbench({ dataset, requestMode, requestKey, on
   const [executing, setExecuting] = useState(false)
   const [notice, setNotice] = useState('')
   const observedRequest = useRef<number>()
+  const previousDatasetId = useRef(dataset.id)
   const custom = dataset.datasetOrigin === 'USER_CUSTOM' || dataset.ownerScope === 'USER'
   const editable = custom && !dataset.frozen
   const assets = state.assetCatalog ?? []
@@ -70,7 +71,7 @@ export function DatasetExecutionWorkbench({ dataset, requestMode, requestKey, on
   const allEvaluationInputs = selectDatasetExecutionInputs(state, dataset.id, 'EVALUATE_ONLY', 'ALL')
   const runInputs = selectDatasetExecutionInputs(state, dataset.id, mode, scope)
   const unresolvedExternal = dataset.population.externalSampleCount
-  const running = executing || runs.some(run => run.status === 'RUNNING')
+  const running = executing || runs.some(run => run.status === 'PENDING' || run.status === 'RUNNING')
 
   const selectRun = (runId: string) => {
     const next = new URLSearchParams(params)
@@ -86,6 +87,8 @@ export function DatasetExecutionWorkbench({ dataset, requestMode, requestKey, on
     if (nextMode === 'EVALUATE_ONLY') { setRunAssetId(''); setRunAssetVersionId('') }
   }
   useEffect(() => {
+    if (previousDatasetId.current === dataset.id) return
+    previousDatasetId.current = dataset.id
     setQueryOpen(false); setRunOpen(false); setNotice(''); setRunError('')
   }, [dataset.id])
   useEffect(() => {
@@ -178,7 +181,7 @@ export function DatasetExecutionWorkbench({ dataset, requestMode, requestKey, on
         <Field label="运行批次"><SelectInput aria-label="运行批次" value={selectedRun?.id ?? ''} onChange={event => selectRun(event.target.value)}>{runs.map((run, index) => <option key={run.id} value={run.id}>{dateText(run.createdAt)} · {run.mode === 'GENERATE_AND_EVALUATE' ? '生成与评测' : '仅评测'} · {STATUS_LABEL[run.status]}{index === 0 ? ' · 最新' : ''}</option>)}</SelectInput></Field>
         {selectedRun && <>
           <details className="rounded-lg border border-line bg-slate-50 p-3"><summary className="cursor-pointer text-xs font-semibold">配置快照 · 数据集 {selectedRun.datasetVersion} · {selectedRun.configSnapshot.inputs.length} 条</summary><dl className="mt-3 grid gap-3 text-[11px] sm:grid-cols-2"><div><dt className="text-muted">数据集</dt><dd className="mt-1">{selectedRun.configSnapshot.datasetSnapshot.name} · {selectedRun.datasetVersion}</dd></div><div><dt className="text-muted">运行范围</dt><dd className="mt-1">{selectedRun.configSnapshot.scope === 'ALL' ? '全部样本' : '待运行 / 未评测样本'}</dd></div><div><dt className="text-muted">资产 / 固定版本</dt><dd className="mt-1">{assets.find(asset => asset.id === selectedRun.configSnapshot.assetId)?.name ?? '按各样本配置'} / {state.assetVersions?.find(version => version.id === selectedRun.configSnapshot.assetVersionId)?.version ?? '按各样本版本'}</dd></div><div><dt className="text-muted">评测标准</dt><dd className="mt-1">{selectedRun.configSnapshot.evalAgentVersion} / {selectedRun.configSnapshot.rubricVersion}</dd></div><div><dt className="text-muted">运行环境 / 模型</dt><dd className="mt-1">{selectedRun.configSnapshot.runEnvironment} / {selectedRun.configSnapshot.model}</dd></div><div><dt className="text-muted">批次 ID / 评测批次</dt><dd className="mt-1 break-all font-mono text-[10px]">{selectedRun.id}<br />{selectedRun.evaluationBatchId}</dd></div></dl></details>
-          <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-[11px] text-muted">{selectedRun.items.filter(item => item.status === 'COMPLETED').length} 已完成 / {selectedRun.items.filter(item => item.status === 'FAILED').length} 失败 / {selectedRun.items.length} 总记录 · 所有评分为 0–2</p>{selectedRun.items.some(item => item.status === 'PENDING' || item.status === 'RUNNING') && <Button size="sm" loading={executing} onClick={resumeRun}>继续未完成批次</Button>}</div>
+          <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-[11px] text-muted">{selectedRun.items.filter(item => item.status === 'COMPLETED').length} 已完成 / {selectedRun.items.filter(item => item.status === 'FAILED').length} 失败 / {selectedRun.items.length} 总记录 · 所有评分为 0–2</p>{(selectedRun.status === 'PENDING' || selectedRun.status === 'RUNNING') && <Button size="sm" loading={executing} onClick={resumeRun}>继续未完成批次</Button>}</div>
           {selectedRun.errorReason && <p role="alert" className="rounded-md bg-fail/5 px-3 py-2 text-xs text-fail">{selectedRun.errorReason}</p>}
           <DataTable caption="运行结果" columns={resultColumns} rows={selectedRun.items} rowKey={item => item.id} dense />
         </>}

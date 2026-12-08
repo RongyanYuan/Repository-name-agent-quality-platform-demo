@@ -17,7 +17,7 @@ export const OVERVIEW_METRIC_DEFINITIONS = {
   pendingEvolution: '已确认满足直接优化或已配置聚类条件、但尚无实际发布的进化记录；待确认和规则待配置单列。',
   postEvolution: '明确发布后、执行相应资产候选版本的线上 Trace 的产物最终评分（0–2）；多产物先按 Trace 平均，跨资产去重。',
   efficiency: '按产物类型统计去重 Trace 的原始首 Token、总耗时及输入 + 输出 Token；缺失埋点不按零补齐。',
-  quality: '按 PRD 模块平均评分（0–2），优先当前自动版本对应的人工复核；上文仅作证据。Act 缺失时使用 Tool 执行评分，已有 Act 不重复叠加。'
+  quality: '按记忆、上下文、skill、Reason、Act 独立模块评分（0–2）求均值，优先当前自动版本对应的人工复核，未评分不计入。Act 缺失时使用 Tool 执行评分，已有 Act 不重复叠加；真实上下文标准待配置。'
 } as const
 
 export interface OverviewOutcomeSummary {
@@ -271,12 +271,12 @@ function selectProcess(state: EvolutionState, traces: Trace[]): OverviewDashboar
   })
   const packages = latestPackages(state, traces)
   const moduleDefinitions: Array<{ moduleCode: TraceEvaluationModuleCode; label: string }> = [
-    { moduleCode: 'MEMORY', label: '记忆' }, { moduleCode: 'CONTEXT', label: '上文' },
+    { moduleCode: 'MEMORY', label: '记忆' }, { moduleCode: 'CONTEXT', label: '上下文' },
     { moduleCode: 'SKILL', label: 'skill' }, { moduleCode: 'REASON', label: 'Reason' }, { moduleCode: 'ACT', label: 'Act' }
   ]
   const quality: OverviewQualityRow[] = moduleDefinitions.map(({ moduleCode, label }) => {
     const observations: Array<{ traceId: string; caseId: string; score: number }> = []
-    if (moduleCode !== 'CONTEXT') for (const [traceId, pkg] of packages) {
+    for (const [traceId, pkg] of packages) {
       // Module reruns contribute once. Tool and Act describe the same
       // execution family, so an explicit Act assessment takes precedence.
       const code = moduleCode === 'ACT' && !pkg.moduleScores.some(item => item.moduleCode === 'ACT') ? 'TOOL' : moduleCode
@@ -286,7 +286,7 @@ function selectProcess(state: EvolutionState, traces: Trace[]): OverviewDashboar
       if (score !== undefined) observations.push({ traceId, caseId: pkg.caseId, score })
     }
     const summarize = (values: typeof observations): OverviewQualityValue => ({ average: mean(values.map(item => item.score)), sampleCount: values.length, caseIds: unique(values.map(item => item.caseId)), traceIds: values.map(item => item.traceId) })
-    return { moduleCode, label, independentScoring: moduleCode !== 'CONTEXT', ...summarize(observations), byType: OVERVIEW_PRODUCT_TYPES.map(type => ({ type, ...summarize(observations.filter(item => types.get(item.traceId)?.includes(type))) })) }
+    return { moduleCode, label, independentScoring: true, ...summarize(observations), byType: OVERVIEW_PRODUCT_TYPES.map(type => ({ type, ...summarize(observations.filter(item => types.get(item.traceId)?.includes(type))) })) }
   })
   return { efficiency, quality }
 }

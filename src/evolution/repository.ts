@@ -6,6 +6,8 @@ import { compressToUTF16, decompressFromUTF16 } from 'lz-string'
 import { canonicalizeIdentityState, resolveIdentity } from './identity'
 import { migrateLegacyModuleReviews } from './reviews'
 import { enrichAssetManagementFixtures } from './data/assetManagement'
+import { enrichContextScoringFixtures } from './data/contextScoringFixtures'
+import { enrichPersonalAssetFixtures } from './data/personalAssetFixtures'
 
 export { EVOLUTION_SCHEMA_VERSION }
 export const EVOLUTION_STORAGE_KEY = 'office-agent-evolution-governance:v1'
@@ -175,7 +177,7 @@ export function createLocalEvolutionRepository(options: RepositoryOptions = {}):
         if (envelope.schemaVersion !== EVOLUTION_SCHEMA_VERSION || envelopeState.schemaVersion !== EVOLUTION_SCHEMA_VERSION || missingV2Arrays) {
           const migrated = migrateV1State(envelopeState, now(), idFactory)
           if (!migrated) throw new Error('旧版本快照缺少 Session 或 Trace 数据，无法安全迁移')
-          const hydrated = migrateLegacyModuleReviews(hydrateExperimentSnapshots(migrated))
+          const hydrated = enrichAssetManagementFixtures(enrichPersonalAssetFixtures(enrichContextScoringFixtures(migrateLegacyModuleReviews(hydrateExperimentSnapshots(migrated)))))
           const errors = validateEvolutionState(hydrated)
           if (errors.length) throw new Error(errors.slice(0, 5).map(error => `${error.path}: ${error.message}`).join('；'))
           persist(hydrated)
@@ -187,7 +189,7 @@ export function createLocalEvolutionRepository(options: RepositoryOptions = {}):
         // Asset projections predate fixed-version provenance in some saved
         // demos. Repair only their generated fields, even at the same seed
         // version; human reviews and frozen experiment reports are preserved.
-        const upgraded = enrichAssetManagementFixtures(base)
+        const upgraded = enrichAssetManagementFixtures(enrichPersonalAssetFixtures(enrichContextScoringFixtures(enrichAssetManagementFixtures(base))))
         const errors = validateEvolutionState(upgraded)
         if (errors.length) throw new Error(errors.slice(0, 5).map(error => `${error.path}: ${error.message}`).join('；'))
         if (upgraded !== canonical || JSON.stringify(canonical) !== JSON.stringify(hydrated)) persist(upgraded)

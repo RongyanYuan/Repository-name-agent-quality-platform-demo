@@ -510,9 +510,9 @@ export function validateAssetManagementState(state: EvolutionState): Array<{ pat
     if (item.queryAt !== undefined && !validDate(item.queryAt)) errors.push({ path: `assetPerformanceRecords.${item.id}.queryAt`, message: '性能记录的 Trace Query 时间必须有效' })
   }
   for (const item of state.assetEvolutionContributions ?? []) {
-    if (!catalogIds.has(item.assetId) || !versionIds.has(item.assetVersionId)) errors.push({ path: `assetEvolutionContributions.${item.id}`, message: '进化贡献必须关联有效资产和版本' })
+    if (!catalogIds.has(item.assetId) || !versionIds.has(item.assetVersionId)) errors.push({ path: `assetEvolutionContributions.${item.id}`, message: '进化关联记录必须关联有效资产和版本' })
     const traceIds = new Set(item.traceIds)
-    if (traceIds.size !== item.traceIds.length) errors.push({ path: `assetEvolutionContributions.${item.id}.traceIds`, message: '同一进化贡献中的 Trace 必须去重' })
+    if (traceIds.size !== item.traceIds.length) errors.push({ path: `assetEvolutionContributions.${item.id}.traceIds`, message: '同一进化记录中的关联 Trace 必须去重' })
     for (const id of item.datasetIds) if (!state.datasets.some(dataset => dataset.id === id)) errors.push({ path: `assetEvolutionContributions.${item.id}.datasetIds`, message: `数据集 ${id} 不存在` })
   }
   return errors

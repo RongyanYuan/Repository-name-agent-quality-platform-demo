@@ -4,9 +4,11 @@ import type {
 } from '../domain'
 import { createIdentityResolver } from '../identity'
 import { ASSET_CATALOG_KIND_LABELS } from './assetManagement'
+import { resolveAssetOwnerUserId } from './assetEvolutionWorkbench'
 
 export interface AssetCategoryWorkbenchFilters {
   kind?: AssetCatalogKind
+  ownerUserId?: string
   query?: string
   from?: string
   to?: string
@@ -91,6 +93,7 @@ export function selectAssetCategoryWorkbench(state: EvolutionState, filters: Ass
   for (const contribution of state.assetEvolutionContributions ?? []) contributionsByAsset.set(contribution.assetId, [...(contributionsByAsset.get(contribution.assetId) ?? []), contribution])
   const assets = (state.assetCatalog ?? []).filter(asset => {
     if (filters.kind && asset.kind !== filters.kind) return false
+    if (filters.ownerUserId && (asset.kind !== 'PERSONAL_SKILL' || resolveAssetOwnerUserId(state, asset) !== filters.ownerUserId)) return false
     if (!query) return true
     const searchable = [asset.id, asset.name, asset.description, ASSET_CATALOG_KIND_LABELS[asset.kind],
       ...(versionsByAsset.get(asset.id) ?? []).flatMap(version => [version.id, version.version, version.description]),
@@ -98,6 +101,7 @@ export function selectAssetCategoryWorkbench(state: EvolutionState, filters: Ass
     return searchable.some(value => value.toLowerCase().includes(query))
   })
   const assetIds = new Set(assets.map(asset => asset.id))
+  const assetsById = new Map(assets.map(asset => [asset.id, asset]))
   const inWindow = windowPredicate(filters)
   const evaluations = new Map(state.outcomeEvals.map(evaluation => [evaluation.id, evaluation]))
   const traces = new Map(state.traces.map(trace => [resolve('trace', trace.id), trace]))
@@ -109,7 +113,15 @@ export function selectAssetCategoryWorkbench(state: EvolutionState, filters: Ass
   }
   const candidates = (state.assetPerformanceRecords ?? [])
     // A dimension assessment is not a final artifact rating, even if it is the only available assessment.
-    .filter(record => assetIds.has(record.assetId) && isFinalAssessment(record))
+    .filter(record => {
+      const asset = assetsById.get(record.assetId)
+      if (!asset || !isFinalAssessment(record)) return false
+      if (asset.kind !== 'PERSONAL_SKILL') return true
+      const trace = traces.get(resolve('trace', record.traceId))
+      const session = state.sessions.find(item => item.id === trace?.sessionId)
+      const owner = resolveAssetOwnerUserId(state, asset)
+      return Boolean(owner && session?.userId === owner)
+    })
     .map(record => {
       if (record.queryAt !== undefined) return record
       const trace = traces.get(resolve('trace', record.traceId))

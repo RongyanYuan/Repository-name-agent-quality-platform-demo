@@ -16,7 +16,7 @@ export function AssetCategoryPerformanceTable({ rows, assetHref, onSelect }: {
     { key: 'score', header: '窗口产物均分（0–2）', accessor: row => row.averageScore === undefined ? <span className="text-muted">暂无评测结果</span> : <span className="font-mono">{row.averageScore.toFixed(2)}</span> },
     { key: 'evaluated', header: '评测产物', accessor: row => row.evaluatedCount },
     { key: 'evolution', header: '进化项', accessor: row => row.evolutionCount },
-    { key: 'traces', header: '贡献 Trace', accessor: row => row.traceCount },
+    { key: 'traces', header: '驱动进化的关联 Trace', accessor: row => row.traceCount },
     { key: 'updated', header: '最近更新', accessor: row => <span className="whitespace-nowrap text-[11px] text-muted">{dateText(row.updatedAt)}</span> }
   ]
   return <DataTable className="mt-4" caption="分类资产表现" rows={rows} rowKey={row => row.asset.id} columns={columns} onRowClick={onSelect ? row => onSelect(row.asset) : undefined} empty={<span>暂无符合筛选条件的资产</span>} />

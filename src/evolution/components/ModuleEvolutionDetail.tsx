@@ -128,7 +128,7 @@ export function ModuleEvolutionDetail({ selection, evolution, evaluation, dimens
   const panelPrefix = useId()
   useEffect(() => { setLocalDirection(initialEvolutionDirectionId ?? '') }, [selection.module.id, selection.processEvaluationId, selection.scoreDimensionId, initialEvolutionDirectionId])
   useEffect(() => { setExpandedDirections(referencedDirection ? [referencedDirection] : []) }, [selection.module.id, selection.processEvaluationId, selection.scoreDimensionId, initialEvolutionRecordId, referencedDirection])
-  if (evolution.contextOnly) return <EmptyState title="上文仅作为证据" description="上文没有独立评分或进化阶段；从对应模块 Evidence 查阅上下文。" />
+  if (evolution.contextOnly) return <EmptyState title="上下文进化规则待配置" description="上下文支持独立 0–2 评分、Evidence 与人工复核；归因细项及进化门槛待配置，暂不生成进化阶段。" />
   const visibleDirections = directions.filter(direction => !selectedDirection || direction.id === selectedDirection)
   const directionReturnTo = (id: string) => {
     if (!returnTo) return undefined

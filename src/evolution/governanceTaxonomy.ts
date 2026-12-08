@@ -19,7 +19,7 @@ const OTHER_BADCASE_ITEM: EvolutionItemDefinition = {
 
 export const GOVERNANCE_OBJECTS: readonly GovernanceObjectDefinition[] = [
   { id: 'Memory', label: '记忆', description: '记忆生产、管理、召回与准确性问题。', itemIds: ['memory-production', 'memory-management', 'memory-recall', 'memory-accuracy'] },
-  { id: 'Context', label: '上下文 / 上文', description: '仅作为证据与归因线索，不单独计分。', itemIds: ['context-pending'] },
+  { id: 'Context', label: '上下文', description: '独立模块评分 0–2；真实评分标准、归因细项及进化门槛待配置。', itemIds: ['context-pending'] },
   { id: 'Skill', label: 'skill', description: '生产 Skill、品味 Skill 与个人 Skill 的能力治理。', itemIds: ['skill-capability', 'skill-file', 'skill-sop', 'skill-description', 'taste-recall', 'taste-quality', 'taste-shortage'] },
   { id: 'Reason', label: 'Reason', description: '任务理解、选择与工具参数等 Reason 能力问题。', itemIds: ['reason-query', 'reason-context', 'reason-choice', 'reason-params'] },
   { id: 'Act', label: 'Act', description: '工具执行与重试、超时等工程稳定性问题。', itemIds: ['act-failed', 'act-stability'] },

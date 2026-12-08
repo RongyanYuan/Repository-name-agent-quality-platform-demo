@@ -14,9 +14,9 @@ describe('module evolution entry owns its exact score context', () => {
     fireEvent.click(within(row).getByRole('button', { name: '查看 skill 进化详情' }))
     expect(onOpenEvolution).toHaveBeenCalledWith({ module: skill })
     expect(onSelect).not.toHaveBeenCalled()
-    const context = screen.getByText('上文', { exact: true }).closest('tr')!
+    const context = screen.getByText('上下文', { exact: true }).closest('tr')!
     expect(within(context).queryByRole('button', { name: /进化详情/ })).not.toBeInTheDocument()
-    expect(within(context).getByText('仅证据')).toBeInTheDocument()
+    expect(within(context).getByText('进化规则待配置')).toBeInTheDocument()
   })
 
   it('opens the module history from the module name or ordinary row while Evidence keeps its own action', () => {
@@ -33,9 +33,9 @@ describe('module evolution entry owns its exact score context', () => {
     fireEvent.click(within(row).getByRole('button', { name: '查看 skill Evidence' }))
     expect(onSelect).toHaveBeenCalledWith(skill)
     expect(onOpenEvolution).toHaveBeenCalledTimes(2)
-    const contextRow = screen.getByText('上文', { exact: true }).closest('tr')!
+    const contextRow = screen.getByText('上下文', { exact: true }).closest('tr')!
     expect(within(contextRow).queryByRole('button', { name: /进化历史|进化详情/ })).not.toBeInTheDocument()
-    fireEvent.click(within(contextRow).getByRole('button', { name: '查看 上文 Evidence' }))
+    fireEvent.click(within(contextRow).getByRole('button', { name: '查看 上下文 Evidence' }))
     expect(onSelect).toHaveBeenLastCalledWith(context)
     expect(onOpenEvolution).toHaveBeenCalledTimes(2)
   })
@@ -50,5 +50,13 @@ describe('module evolution entry owns its exact score context', () => {
     fireEvent.click(within(details).getByRole('button', { name: '查看 召回准确率 进化详情' }))
     expect(onOpenEvolution).toHaveBeenLastCalledWith({ module: skill, processEvaluationId: 'process-recall' })
     expect(within(details).getByText('过程细项待确认')).toBeInTheDocument()
+  })
+
+  it('allows Context fine score inspection but never fabricates an evolution detail entry', () => {
+    render(<ModuleEvaluationMatrix modules={[{ id: 'context', moduleCode: 'CONTEXT', score: 1, scoreScale: '0-2' }]} onOpenEvolution={() => undefined} dimensions={[{ module: 'CONTEXT', dimension: '上下文模块评分（Mock）', score: 1, scoreId: 'context' }]} />)
+    fireEvent.click(screen.getByRole('button', { name: '查看 上下文 细项评分' }))
+    const details = screen.getByLabelText('上下文 细项评分')
+    expect(within(details).getByText('1.00 / 2')).toBeVisible()
+    expect(within(details).queryByRole('button', { name: /进化详情/ })).not.toBeInTheDocument()
   })
 })

@@ -19,6 +19,8 @@ import { enrichModuleEvolutionFixtures } from './data/moduleEvolutionFixtures'
 import { enrichDatasetFilterFixtures } from './data/datasetFilterFixtures'
 import { enrichAssetManagementFixtures } from './data/assetManagement'
 import { enrichOverviewDashboardFixtures } from './data/overviewDashboardFixtures'
+import { enrichContextScoringFixtures } from './data/contextScoringFixtures'
+import { enrichPersonalAssetFixtures } from './data/personalAssetFixtures'
 
 export const EVOLUTION_SEED_VERSION = 'office-agent-governance-demo-2.7.4'
 export const EVOLUTION_SCHEMA_VERSION = 2
@@ -624,7 +626,7 @@ const makeState = (): EvolutionState => ({
 })
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
-export const initialEvolutionData: EvolutionState = canonicalizeSeedIdentityState(enrichAssetManagementFixtures(enrichOverviewDashboardFixtures(enrichDatasetFilterFixtures(enrichModuleEvolutionFixtures(enrichArtifactOutcomeFixtures(enrichGovernanceGraphFixtures(enrichTraceGovernanceFixtures(addSkillWorkspaceFixtures(addScenarioFixtures(makeState()))))))))))
+export const initialEvolutionData: EvolutionState = canonicalizeSeedIdentityState(enrichAssetManagementFixtures(enrichPersonalAssetFixtures(enrichContextScoringFixtures(enrichAssetManagementFixtures(enrichOverviewDashboardFixtures(enrichDatasetFilterFixtures(enrichModuleEvolutionFixtures(enrichArtifactOutcomeFixtures(enrichGovernanceGraphFixtures(enrichTraceGovernanceFixtures(addSkillWorkspaceFixtures(addScenarioFixtures(makeState())))))))))))))
 export const createInitialEvolutionData = (): EvolutionState => clone(initialEvolutionData)
 /** Returns a fresh seed snapshot; persistence reset is provided by EvolutionRepository.reset. */
 export const resetEvolutionData = (): EvolutionState => createInitialEvolutionData()

@@ -56,6 +56,23 @@ function queryStatuses(state: EvolutionState, run: DatasetExecutionRun, at: stri
   })
 }
 
+function evaluationBatchStatus(state: EvolutionState, run: DatasetExecutionRun, at: string): EvolutionState['evaluationBatches'] {
+  const traceIds = [...new Set(run.items.flatMap(item => item.traceId ?? (run.mode === 'EVALUATE_ONLY' ? item.input.sourceTraceId ?? [] : [])))]
+  const withTrace = run.items.filter(item => item.traceId || (run.mode === 'EVALUATE_ONLY' && item.input.sourceTraceId))
+  const current = state.evaluationBatches.find(item => item.id === run.evaluationBatchId)
+  const batch = {
+    id: run.evaluationBatchId, name: `${run.configSnapshot.datasetSnapshot.name} · 本地 Mock 评测`,
+    status: run.status === 'PARTIAL' ? 'PARTIAL' as const : run.status === 'FAILED' ? 'FAILED' as const : run.status === 'COMPLETED' ? 'COMPLETED' as const : 'RUNNING' as const,
+    traceIds, packageIds: [...new Set(run.items.flatMap(item => item.packageId ?? []))], jobIds: current?.jobIds ?? [],
+    evalAgentVersion: run.configSnapshot.evalAgentVersion, rubricVersion: run.configSnapshot.rubricVersion,
+    runEnvironment: run.configSnapshot.runEnvironment, createdBy: run.createdBy,
+    stats: { inputTraceCount: traceIds.length, successCount: withTrace.filter(item => item.status === 'COMPLETED').length, failedCount: withTrace.filter(item => item.status === 'FAILED').length, partialCount: withTrace.filter(item => item.status === 'PARTIAL').length, pendingCount: withTrace.filter(item => !terminal(item.status)).length },
+    startedAt: run.startedAt, completedAt: run.completedAt, errorReason: run.errorReason,
+    createdAt: current?.createdAt ?? run.createdAt, updatedAt: at
+  }
+  return [...state.evaluationBatches.filter(item => item.id !== run.evaluationBatchId), batch]
+}
+
 export function datasetExecutionMutation(state: EvolutionState, action: DatasetExecutionAction): Partial<EvolutionState> | undefined {
   const at = action.meta.at ?? new Date().toISOString()
   const runs = state.datasetExecutionRuns ?? []
@@ -65,7 +82,12 @@ export function datasetExecutionMutation(state: EvolutionState, action: DatasetE
     const dataset = state.datasets.find(item => item.id === action.query.datasetId)!
     if (action.query.datasetVersion !== dataset.version) throw new Error('Query 必须属于当前数据集版本')
     if (!action.query.id.trim() || action.query.status !== 'PENDING') throw new Error('新增 Query 必须有唯一 ID 且处于待运行状态')
-    return { datasetQueries: [...(state.datasetQueries ?? []), clone({ ...action.query, query: action.query.query.trim() })] }
+    const query = clone({ ...action.query, query: action.query.query.trim() })
+    const coverage = [dataset.timeRange?.from, dataset.timeRange?.to, query.createdAt].filter((value): value is string => Boolean(value) && Number.isFinite(Date.parse(value!))).sort((left, right) => Date.parse(left) - Date.parse(right))
+    return {
+      datasetQueries: [...(state.datasetQueries ?? []), query],
+      datasets: state.datasets.map(item => item.id === dataset.id ? { ...item, updatedAt: at, timeRange: coverage.length ? { from: coverage[0], to: coverage[coverage.length - 1] } : item.timeRange } : item)
+    }
   }
   if (action.type === 'CREATE_DATASET_RUN') {
     if (runs.some(run => run.id === action.run.id)) return undefined
@@ -109,11 +131,13 @@ export function datasetExecutionMutation(state: EvolutionState, action: DatasetE
     case 'COMPLETE_DATASET_RUN':
       if (current.items.some(item => !terminal(item.status))) return undefined
       run = { ...current, status: conclusion(current.items), completedAt: at, updatedAt: at, errorReason: current.items.filter(item => item.errorReason).map(item => item.errorReason).join('；') || undefined }
+      graph.evaluationBatches = evaluationBatchStatus(state, run, at)
       break
     case 'FAIL_DATASET_RUN': {
       if (!action.error.trim()) throw new Error('运行失败必须记录原因')
       const items = current.items.map(item => terminal(item.status) ? item : { ...item, status: 'FAILED' as const, phase: undefined, errorReason: action.error, completedAt: at })
       run = { ...current, items, status: conclusion(items), completedAt: at, updatedAt: at, errorReason: action.error }
+      graph.evaluationBatches = evaluationBatchStatus(state, run, at)
       break
     }
   }

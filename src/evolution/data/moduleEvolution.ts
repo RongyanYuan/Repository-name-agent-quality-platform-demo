@@ -264,7 +264,7 @@ export function selectModuleEvolution(state: EvolutionState, query: ModuleEvolut
   const score = pkg?.moduleScores.find(item => item.id === query.moduleScoreId && item.packageId === pkg.id && canonicalTrace(state, item.traceId) === traceId)
   const empty: ModuleEvolutionSelection = { currentPaths: [], historicalPaths: [], summary: '未关联进化路径', missingReason: '当前评分未关联明确的归因与进化轮次。', contextOnly: false }
   if (!score || !pkg) return { ...empty, missingReason: 'Trace、评测包或模块评分不匹配。' }
-  if (score.moduleCode === 'CONTEXT') return { ...empty, contextOnly: true, summary: '仅作上文证据', missingReason: '上文仅作为证据；需求待补充，不独立评分或判断进化。' }
+  if (score.moduleCode === 'CONTEXT') return { ...empty, contextOnly: true, summary: '进化规则待配置', missingReason: '上下文支持独立评分与人工复核；真实归因细项及进化规则待配置，不按低分自动判断进化。' }
   const revision = query.automaticRevisionId ?? automaticModuleRevisionId(score)
   const paths: ModuleEvolutionPath[] = []
   for (const binding of (state.moduleEvolutionBindings ?? []).filter(item => canonicalTrace(state, item.traceId) === traceId && (!query.processEvaluationId || item.processEvaluationId === query.processEvaluationId) && (!query.scoreDimensionId || item.scoreDimensionId === query.scoreDimensionId))) {

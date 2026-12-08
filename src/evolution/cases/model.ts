@@ -365,7 +365,21 @@ const summarizeModuleStatuses = (statuses: string[]): JudgeStatus => {
     return 'PASS';
 };
 /** Normalizes the upgraded governance store into the UI's stable case view. */
-export function buildCaseAnalysisDataFromEvolution(state: EvolutionState): CaseAnalysisData {
+export function buildCaseAnalysisDataFromEvolution(state: EvolutionState, scope: { packageId?: string } = {}): CaseAnalysisData {
+    // Dataset run history selects a precise assessment. Its immutable response
+    // must not silently become a newer assessment of the same execution.
+    const historicalItem = scope.packageId ? state.datasetExecutionRuns?.flatMap(run => run.items).find(item => item.packageId === scope.packageId && item.resultSnapshot) : undefined
+    if (historicalItem?.resultSnapshot) {
+        const snapshot = historicalItem.resultSnapshot
+        const traceId = historicalItem.traceId
+        const assessmentIds = new Set([...snapshot.processEvals, ...snapshot.outcomeEvals].map(item => item.id))
+        const snapshotPackage = state.tracePackages.find(pkg => pkg.id === scope.packageId)
+        state = { ...state,
+            processEvals: [...state.processEvals.filter(item => item.traceId !== traceId || assessmentIds.has(item.id)), ...snapshot.processEvals.filter(item => !state.processEvals.some(existing => existing.id === item.id))],
+            outcomeEvals: [...state.outcomeEvals.filter(item => item.traceId !== traceId || assessmentIds.has(item.id)), ...snapshot.outcomeEvals.filter(item => !state.outcomeEvals.some(existing => existing.id === item.id))],
+            tracePackages: state.tracePackages.map(pkg => pkg.id === scope.packageId && snapshotPackage ? { ...pkg, rating: structuredClone(snapshot.rating), moduleScores: structuredClone(snapshot.moduleScores) } : pkg)
+        }
+    }
     const buildRecord = (record: Case, activeTraceId?: string): CaseAnalysisRecord => {
         const traces = state.traces.filter((item) => item.caseId === record.id).sort((a, b) => a.sequence - b.sequence);
         const primaryTrace = traces.find(item => item.id === activeTraceId) ?? traces[traces.length - 1];
@@ -374,7 +388,7 @@ export function buildCaseAnalysisDataFromEvolution(state: EvolutionState): CaseA
         const failureLog = activeObservations.find((item) => item.status === 'FAILED');
         const failureObservation: Observation | undefined = failureLog && primaryTrace ? {
             id: failureLog.id, traceId: failureLog.traceId, sequence: failureLog.sequence,
-            nodeType: failureLog.nodeType === 'Reason' ? 'Planning / Decision' : failureLog.nodeType === 'Act' ? 'Tool' : failureLog.nodeType === 'Artifact' ? 'Final Outcome' : failureLog.nodeType,
+            nodeType: failureLog.nodeType === 'Reason' ? 'Planning / Decision' : failureLog.nodeType === 'Act' ? 'Tool' : failureLog.nodeType === 'Artifact' ? 'Final Outcome' : failureLog.nodeType === 'Context' ? 'Context Assembly' : failureLog.nodeType,
             status: 'FAIL', judgeStatus: 'FAIL', input: failureLog.input, output: failureLog.output, latency: failureLog.latencyMs,
             tool: failureLog.toolName, rootCause: failureLog.nodeType === 'Reason' ? 'Planning / Decision' : failureLog.nodeType === 'Skill' ? 'Skill Internal' : failureLog.nodeType === 'Tool' || failureLog.nodeType === 'Act' ? 'Tool' : failureLog.nodeType === 'Memory' ? 'Memory' : undefined,
             isRootCause: true, reason: failureLog.output, error: failureLog.output, metadata: { logId: failureLog.logId }, evidenceIds: [...failureLog.evidenceIds]
@@ -391,7 +405,7 @@ export function buildCaseAnalysisDataFromEvolution(state: EvolutionState): CaseA
         const evaluationView = (item: EvolutionState['processEvals'][number] | EvolutionState['outcomeEvals'][number], family: EvalResult['family']): EvalResult => {
             const automatic = item.revisions.filter(revision=>revision.source==='AUTOMATIC').at(-1);
             const human = item.revisions.filter(revision=>revision.source==='HUMAN').at(-1);
-            return { id:item.id, taskId:record.id, family, ...('observationId' in item ? {observationId:item.observationId, moduleCode:state.observations.find(node=>node.id===item.observationId)?.nodeType, scoreScale:'0-1' as const} : {}), dimension:item.dimension, autoStatus:legacyStatus(automatic?.verdict ?? item.verdict), autoReason:automatic?.reason ?? '判定依据未记录', evidenceIds:[...item.evidenceIds], humanStatus:human ? legacyStatus(human.verdict) : undefined, humanReason:human?.reason, humanScore:human?.score, judgeVersion:item.evalVersion, score:automatic?.score ?? (human ? undefined : item.score), status:legacyStatus(item.verdict), reason:automatic?.reason };
+            return { id:item.id, taskId:record.id, family, ...('observationId' in item ? {observationId:item.observationId, moduleCode:state.observations.find(node=>node.id===item.observationId)?.nodeType} : {}), scoreScale:automatic?.scoreScale ?? ('scoreScale' in item ? item.scoreScale : undefined) ?? '0-1', dimension:item.dimension, autoStatus:legacyStatus(automatic?.verdict ?? item.verdict), autoReason:automatic?.reason ?? '判定依据未记录', evidenceIds:[...item.evidenceIds], humanStatus:human ? legacyStatus(human.verdict) : undefined, humanReason:human?.reason, humanScore:human?.score, judgeVersion:item.evalVersion, score:automatic?.score ?? (human ? undefined : item.score), status:legacyStatus(item.verdict), reason:automatic?.reason };
         };
         const processEvals: EvalResult[] = state.processEvals.filter(item=>item.caseId===record.id).map(item=>evaluationView(item,'Process Eval'));
         const outcomeEvals: EvalResult[] = state.outcomeEvals.filter(item=>item.caseId===record.id).map(item=>evaluationView(item,'Result Eval'));
@@ -413,8 +427,9 @@ export function buildCaseAnalysisDataFromEvolution(state: EvolutionState): CaseA
         const experiments = state.experiments.filter((item) => item.variantIds.some((id) => variants.some((variant) => variant.id === id)));
         const releases = state.releases.filter((item) => item.variantIds.some((id) => variants.some((variant) => variant.id === id)));
         const packageForTrace = (traceId?: string) => {
-            const pkg = state.tracePackages.filter(item=>item.traceId===traceId).sort((a,b)=>b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))[0];
-            return pkg ? {...pkg, moduleScores:pkg.moduleScores.map(score=>projectModuleReview(score,state.moduleReviews ?? []))} : undefined;
+            const candidates = state.tracePackages.filter(item=>item.traceId===traceId);
+            const pkg = candidates.find(item => item.id === scope.packageId) ?? candidates.sort((a,b)=>b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))[0];
+            return pkg ? {...pkg, moduleScores:pkg.moduleScores.map(score=> { const reviewed = projectModuleReview(score,state.moduleReviews ?? []); return score.moduleCode === 'CONTEXT' ? { ...reviewed, moduleLabel: '上下文' } : reviewed; })} : undefined;
         };
         const packageRecord = packageForTrace(primaryTrace?.id);
         const packageRecords = Object.fromEntries(traces.map((trace) => {
@@ -423,8 +438,9 @@ export function buildCaseAnalysisDataFromEvolution(state: EvolutionState): CaseA
             return [trace.id, { pkg, findings }];
         }));
         const packageStatuses = packageRecord?.moduleScores ?? [];
+        const scoredProcessModules = packageStatuses.filter(score => score.moduleCode !== 'OUTCOME' && (score.moduleCode !== 'CONTEXT' || score.score !== undefined || score.humanStatus !== undefined));
         const packageProcessSummary = packageRecord && packageRecord.status !== 'PENDING' && packageRecord.status !== 'FAILED'
-            ? summarizeModuleStatuses(packageStatuses.filter((score) => !['CONTEXT', 'OUTCOME'].includes(score.moduleCode)).map((score) => score.humanStatus ?? score.automaticStatus))
+            ? summarizeModuleStatuses(scoredProcessModules.map((score) => score.humanStatus ?? score.automaticStatus))
             : undefined;
         const packageOutcomeSummary = packageRecord && packageRecord.status !== 'PENDING' && packageRecord.status !== 'FAILED'
             ? summarizeModuleStatuses(packageStatuses.filter((score) => score.moduleCode === 'OUTCOME').map((score) => score.humanStatus ?? score.automaticStatus))
@@ -463,14 +479,14 @@ export function buildCaseAnalysisDataFromEvolution(state: EvolutionState): CaseA
             : [...new Map(traces.flatMap(trace => timeWindowRefsForTrace(state, trace.queryAt ?? trace.startedAt ?? record.createdAt)).map(window => [window.id, window])).values()];
         const projected: CaseAnalysisRecord = {
             processDimensions: packageRecord?.rating?.processDimensions,
-            moduleReviewStatus: !packageStatuses.some(score=>score.moduleCode!=='CONTEXT') ? 'NO_RECORD' : packageStatuses.some(score=>score.reviewState==='STALE') ? 'STALE' : packageStatuses.filter(score=>score.moduleCode!=='CONTEXT').every(score=>Boolean(score.humanStatus)) ? 'REVIEWED' : 'UNREVIEWED',
+            moduleReviewStatus: !scoredProcessModules.length ? 'NO_RECORD' : scoredProcessModules.some(score=>score.reviewState==='STALE') ? 'STALE' : scoredProcessModules.every(score=>Boolean(score.humanStatus)) ? 'REVIEWED' : 'UNREVIEWED',
             traceSpecific: Boolean(activeTraceId),
             traceAliases: activeTraceId ? aliasesForIdentity(state, 'trace', activeTraceId) : traces.flatMap(trace=>aliasesForIdentity(state,'trace',trace.id)),
             sessionAliases: aliasesForIdentity(state, 'session', record.sessionId),
             executionStatus: primaryTrace?.status ?? 'UNKNOWN', packageId: packageRecord?.id,
             identityAliases: [...(activeTraceId ? aliasesForIdentity(state, 'trace', activeTraceId) : traces.flatMap(trace=>aliasesForIdentity(state,'trace',trace.id))), ...aliasesForIdentity(state, 'session', record.sessionId)],
             governance: primaryTrace ? selectTraceGovernance(state, primaryTrace.id) : undefined,
-            id: record.id, task, trace: primaryTrace ? { id: primaryTrace.id, taskId: record.id, sessionId: record.sessionId, startedAt: primaryTrace.startedAt, totalLatency: primaryTrace.totalLatencyMs, observations: observations.filter((item) => item.traceId === primaryTrace.id).map((item): Observation => ({ id: item.id, traceId: item.traceId, sequence: item.sequence, nodeType: item.nodeType === 'Reason' ? 'Planning / Decision' : item.nodeType === 'Act' ? 'Tool' : item.nodeType === 'Artifact' ? 'Final Outcome' : item.nodeType, status: item.status === 'FAILED' ? 'FAIL' : item.status === 'SKIPPED' ? 'N/A' : 'PASS', input: item.input, output: item.output, latency: item.latencyMs, tool: item.toolName, reason: item.output, error: item.status === 'FAILED' ? item.output : undefined, metadata: { logId: item.logId }, evidenceIds: [...item.evidenceIds] })) } : undefined, traces: traces.map((trace) => ({ id: trace.id, taskId: record.id, sessionId: record.sessionId, startedAt: trace.startedAt, totalLatency: trace.totalLatencyMs, observations: observations.filter((item) => item.traceId === trace.id).map((item): Observation => ({ id: item.id, traceId: item.traceId, sequence: item.sequence, nodeType: item.nodeType === 'Reason' ? 'Planning / Decision' : item.nodeType === 'Act' ? 'Tool' : item.nodeType === 'Artifact' ? 'Final Outcome' : item.nodeType, status: item.status === 'FAILED' ? 'FAIL' : item.status === 'SKIPPED' ? 'N/A' : 'PASS', input: item.input, output: item.output, latency: item.latencyMs, tool: item.toolName, reason: item.output, error: item.status === 'FAILED' ? item.output : undefined, metadata: { logId: item.logId }, evidenceIds: [...item.evidenceIds] })) })),
+            id: record.id, task, trace: primaryTrace ? { id: primaryTrace.id, taskId: record.id, sessionId: record.sessionId, startedAt: primaryTrace.startedAt, totalLatency: primaryTrace.totalLatencyMs, observations: observations.filter((item) => item.traceId === primaryTrace.id).map((item): Observation => ({ id: item.id, traceId: item.traceId, sequence: item.sequence, nodeType: item.nodeType === 'Reason' ? 'Planning / Decision' : item.nodeType === 'Act' ? 'Tool' : item.nodeType === 'Artifact' ? 'Final Outcome' : item.nodeType === 'Context' ? 'Context Assembly' : item.nodeType, status: item.status === 'FAILED' ? 'FAIL' : item.status === 'SKIPPED' ? 'N/A' : 'PASS', input: item.input, output: item.output, latency: item.latencyMs, tool: item.toolName, reason: item.output, error: item.status === 'FAILED' ? item.output : undefined, metadata: { logId: item.logId }, evidenceIds: [...item.evidenceIds] })) } : undefined, traces: traces.map((trace) => ({ id: trace.id, taskId: record.id, sessionId: record.sessionId, startedAt: trace.startedAt, totalLatency: trace.totalLatencyMs, observations: observations.filter((item) => item.traceId === trace.id).map((item): Observation => ({ id: item.id, traceId: item.traceId, sequence: item.sequence, nodeType: item.nodeType === 'Reason' ? 'Planning / Decision' : item.nodeType === 'Act' ? 'Tool' : item.nodeType === 'Artifact' ? 'Final Outcome' : item.nodeType === 'Context' ? 'Context Assembly' : item.nodeType, status: item.status === 'FAILED' ? 'FAIL' : item.status === 'SKIPPED' ? 'N/A' : 'PASS', input: item.input, output: item.output, latency: item.latencyMs, tool: item.toolName, reason: item.output, error: item.status === 'FAILED' ? item.output : undefined, metadata: { logId: item.logId }, evidenceIds: [...item.evidenceIds] })) })),
             session: { id: record.sessionId, turns: session?.turns.map((turn) => ({ id: turn.id, sequence: turn.sequence, role: turn.role === 'USER' ? 'user' : 'agent', content: turn.content, taskId: turn.caseId, traceId: turn.traceId, createdAt: turn.createdAt })) ?? [{ id: record.id + '-user', sequence: 1, role: 'user', content: record.query, taskId: record.id, traceId: primaryTrace?.id, createdAt: record.createdAt }, { id: record.id + '-agent', sequence: 2, role: 'agent', content: record.feedback ?? task.finalOutcome, taskId: record.id, traceId: primaryTrace?.id, createdAt: record.updatedAt }] },
             skill: skillForTrace(primaryTrace), skillsByTrace: Object.fromEntries(traces.map(trace => [trace.id, skillForTrace(trace)])), artifacts,
             logs: observations.map((item) => ({ id: item.logId, observationId: item.id, traceId: item.traceId, level: item.status === 'FAILED' ? 'ERROR' : 'INFO', message: item.output, timestamp: item.createdAt, metadata: { node: item.nodeType, ...(item.toolName ? { tool: item.toolName } : {}) } })),

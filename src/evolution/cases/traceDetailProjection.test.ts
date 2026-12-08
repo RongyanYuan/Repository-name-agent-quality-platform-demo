@@ -4,6 +4,31 @@ import { buildCaseAnalysisDataFromEvolution, filterCaseAnalysisRecords } from '.
 import { resolveIdentity } from '../identity'
 
 describe('complete Trace-specific reading model', () => {
+  it('keeps scored Context in process and review status without changing the independently returned final score', () => {
+    const state = createInitialEvolutionData()
+    const pkg = state.tracePackages.find(item => item.caseId === 'case-context-score-fixture-0-0')!
+    pkg.rating!.processFinal = 1.25
+    for (const score of pkg.moduleScores) {
+      score.automaticStatus = score.moduleCode === 'CONTEXT' ? 'FAIL' : 'PASS'
+      if (score.moduleCode !== 'CONTEXT') { score.humanStatus = 'PASS'; score.humanScore = 2 }
+    }
+    const row = buildCaseAnalysisDataFromEvolution(state).traceRecords!.find(item => item.trace?.id === pkg.traceId)!
+    expect(row.processSummary).toBe('FAIL')
+    expect(row.moduleReviewStatus).toBe('UNREVIEWED')
+    expect(row.processFinalScore).toBe(1.25)
+    expect(row.trace?.observations.find(item => item.id.includes('-CONTEXT'))?.nodeType).toBe('Context Assembly')
+  })
+
+  it('normalizes historical Context display labels without overwriting the stored assessment', () => {
+    const state = createInitialEvolutionData()
+    const pkg = state.tracePackages.find(item => item.caseId === 'case-context-score-fixture-0-3')!
+    const context = pkg.moduleScores.find(item => item.moduleCode === 'CONTEXT')!
+    context.moduleLabel = '上文'
+    const row = buildCaseAnalysisDataFromEvolution(state).traceRecords!.find(item => item.trace?.id === pkg.traceId)!
+    expect(row.moduleEvaluations!.find(item => item.moduleCode === 'CONTEXT')?.moduleLabel).toBe('上下文')
+    expect(row.moduleEvaluations!.find(item => item.moduleCode === 'CONTEXT')?.score).toBeUndefined()
+    expect(context.moduleLabel).toBe('上文')
+  })
   it('does not inherit a sibling verdict or search match when the active Trace was never evaluated',()=>{
     const state=createInitialEvolutionData(), data=buildCaseAnalysisDataFromEvolution(state)
     const id=resolveIdentity(state,'trace','trace-governance-demo-ppt-context')
@@ -35,5 +60,18 @@ describe('complete Trace-specific reading model', () => {
     expect(a.failureObservation?.traceId).toBe(first.id)
     expect(b.failureObservation?.traceId).toBe(last.id)
     expect(a.session.turns).toHaveLength(4)
+  })
+  it('keeps an explicitly selected historical assessment package instead of substituting newer scores', () => {
+    const state = createInitialEvolutionData()
+    const original = state.tracePackages.find(pkg => pkg.caseId === 'case-ppt-management' && pkg.rating)!
+    original.rating = { ...original.rating!, processFinal: 0.4, outcomeFinal: 0.6 }
+    state.tracePackages.push({ ...structuredClone(original), id: 'package-newer-rerating', createdAt: '2026-10-13T08:00:00.000Z', updatedAt: '2026-10-13T08:00:00.000Z', rating: { ...original.rating, processFinal: 1.8, outcomeFinal: 2 } })
+    const focused = buildCaseAnalysisDataFromEvolution(state, { packageId: original.id })
+    const row = focused.traceRecords!.find(row => row.trace?.id === original.traceId)!
+    expect(row.packageId).toBe(original.id)
+    expect(row.processFinalScore).toBe(0.4)
+    const latest = buildCaseAnalysisDataFromEvolution(state).traceRecords!.find(row => row.trace?.id === original.traceId)!
+    expect(latest.packageId).toBe('package-newer-rerating')
+    expect(latest.processFinalScore).toBe(1.8)
   })
 })

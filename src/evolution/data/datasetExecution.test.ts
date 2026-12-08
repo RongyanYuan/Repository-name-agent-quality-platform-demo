@@ -3,6 +3,8 @@ import type { Dataset, DatasetExecutionRun, DatasetQueryRecord, EvolutionState }
 import { createInitialEvolutionData } from '../data'
 import { createDatasetExecutionRun, materializeDatasetExecutionItem, selectDatasetExecutionInputs, validateDatasetQueryInput } from './datasetExecution'
 import { validateEvolutionState } from './validation'
+import { datasetTraceRows } from './traceDataset'
+import { selectBatchStatistics } from './selectors'
 
 const at = '2026-10-13T04:00:00.000Z'
 function fixture(queryCount = 1): EvolutionState {
@@ -98,8 +100,13 @@ describe('dataset execution input and immutable result contract', () => {
     expect(decodeURIComponent(artifact.uri)).toContain('非真实 Office 文件')
     const snapshot = result.item.resultSnapshot!
     expect(snapshot.moduleScores.filter(item => item.moduleCode !== 'CONTEXT')).toHaveLength(4)
-    expect(snapshot.moduleScores.find(item => item.moduleCode === 'CONTEXT')?.automaticStatus).toBe('N/A')
-    expect(snapshot.moduleScores.find(item => item.moduleCode === 'CONTEXT')?.score).toBeUndefined()
+    const context = snapshot.moduleScores.find(item => item.moduleCode === 'CONTEXT')!
+    expect(context.score).toBeGreaterThanOrEqual(0)
+    expect(context.score).toBeLessThanOrEqual(2)
+    expect(context.evidence.rootEvidenceIds).toHaveLength(1)
+    expect(context.evidence.rubricRule).toMatch(/Mock.*待配置/)
+    expect(snapshot.processEvals.find(item => context.evidence.observationIds.includes(item.observationId))).toMatchObject({ score: context.score })
+    expect(result.state.observations.find(item => context.evidence.observationIds.includes(item.id))?.nodeType).toBe('Context')
     for (const item of [...snapshot.processEvals, ...snapshot.outcomeEvals]) {
       expect(item.score).toBeGreaterThanOrEqual(0)
       expect(item.score).toBeLessThanOrEqual(2)
@@ -123,6 +130,21 @@ describe('dataset execution input and immutable result contract', () => {
     expect(replayFromGraph.graph).toEqual({})
     expect(replayFromGraph.item.completedAt).toBe(completed.item.completedAt)
     expect(replayFromGraph.item.resultSnapshot).toEqual(completed.item.resultSnapshot)
+  })
+
+  it('does not backfill new context scores into a previously saved unscored run snapshot', () => {
+    const state = fixture()
+    const run = createRun(state)
+    const completed = applyItem(state, run, 0)
+    const storedContext = completed.run.items[0].resultSnapshot!.moduleScores.find(item => item.moduleCode === 'CONTEXT')!
+    storedContext.score = undefined
+    storedContext.automaticStatus = 'N/A'
+    storedContext.judgeReason = '历史运行未评分'
+    const original = structuredClone(completed.run.items[0].resultSnapshot)
+    const replay = materializeDatasetExecutionItem(completed.state, completed.run, completed.run.items[0], '2026-10-14T00:00:00Z')
+    expect(replay.graph).toEqual({})
+    expect(replay.item.resultSnapshot).toEqual(original)
+    expect(replay.item.resultSnapshot!.moduleScores.find(item => item.moduleCode === 'CONTEXT')).toMatchObject({ score: undefined, automaticStatus: 'N/A', judgeReason: '历史运行未评分' })
   })
 
   it('reevaluates existing outputs additively and preserves execution, previous scores, and human reviews', () => {
@@ -155,6 +177,24 @@ describe('dataset execution input and immutable result contract', () => {
     expect(result.state.artifacts).toEqual(state.artifacts)
     expect(result.state.tracePackages).toEqual(state.tracePackages)
     expect(validateEvolutionState(result.state)).toEqual([])
+  })
+
+  it('keeps Context unscored when reevaluating old execution without its own context observation', () => {
+    const state = fixture(0)
+    const source = withTraceInput(state)
+    state.observations = state.observations.filter(item => item.traceId !== source.id || item.nodeType !== 'Context')
+    source.observationIds = source.observationIds.filter(id => state.observations.some(item => item.id === id))
+    const run = createRun(state, { mode: 'EVALUATE_ONLY' })
+    const result = applyItem(state, run, 0)
+    const context = result.item.resultSnapshot!.moduleScores.find(item => item.moduleCode === 'CONTEXT')!
+    expect(context.score).toBeUndefined()
+    expect(context.evidence.observationIds).toEqual([])
+    expect(context.evidence.rootEvidenceIds).toEqual([])
+    expect(context.judgeReason).toContain('来源执行未记录上下文节点')
+    expect(result.state.tracePackages.find(item => item.id === result.item.packageId)?.processCoverage).toBe('PARTIAL')
+    expect(result.state.evaluationBatches.find(item => item.id === run.evaluationBatchId)?.stats).toMatchObject({ inputTraceCount: 1, successCount: 0, partialCount: 1 })
+    expect(selectBatchStatistics(result.state, run.evaluationBatchId)).toMatchObject({ inputTraceCount: 1, successCount: 0, partialCount: 1 })
+    expect(result.item.resultSnapshot!.processEvals).not.toEqual(expect.arrayContaining([expect.objectContaining({ dimension: '上下文模块评分（Mock，真实标准待配置）' })]))
   })
 
   it('retains successful items in a partial batch and never adds outputs into frozen source membership', () => {
@@ -192,14 +232,15 @@ describe('dataset execution input and immutable result contract', () => {
     const state = fixture(2)
     expect(selectDatasetExecutionInputs(state, 'dataset-manual-query-test', 'EVALUATE_ONLY', 'ALL')).toEqual([])
     const generation = applyItem(state, createRun(state), 0)
-    const query = generation.state.datasetQueries![0]
-    query.latestRunId = 'a-later-evaluation-batch'
+    const failedEvaluation = applyItem(generation.state, createRun(generation.state, { id: 'a-later-evaluation-batch', mode: 'EVALUATE_ONLY', mockScenario: 'FAILURE' }), 0)
+    const query = failedEvaluation.state.datasetQueries![0]
+    query.latestRunId = failedEvaluation.run.id
     query.status = 'FAILED' // status / latestRunId cannot replace generation lineage
-    const inputs = selectDatasetExecutionInputs(generation.state, query.datasetId, 'EVALUATE_ONLY', 'ALL')
+    const inputs = selectDatasetExecutionInputs(failedEvaluation.state, query.datasetId, 'EVALUATE_ONLY', 'ALL')
     expect(inputs).toHaveLength(1) // the other Query has no generated output
     expect(inputs[0]).toMatchObject({ id: `query:${query.id}`, sourceQueryId: query.id, sourceTraceId: generation.item.traceId, sourceCaseId: generation.item.caseId })
-    const run = createRun(generation.state, { id: 'reevaluate-query-output', mode: 'EVALUATE_ONLY' })
-    const evaluated = applyItem(generation.state, run, 0)
+    const run = createRun(failedEvaluation.state, { id: 'reevaluate-query-output', mode: 'EVALUATE_ONLY' })
+    const evaluated = applyItem(failedEvaluation.state, run, 0)
     expect(evaluated.item.status).toBe('COMPLETED')
     expect(evaluated.item.traceId).toBe(generation.item.traceId)
     expect(evaluated.state.traces).toEqual(generation.state.traces)
@@ -220,6 +261,7 @@ describe('dataset execution input and immutable result contract', () => {
     const originalRun = structuredClone(generation.run)
     generation.state.datasets.find(dataset => dataset.id === 'dataset-manual-query-test')!.frozen = true
     generation.state.datasetQueries![0].query = '后来输入字段被修改'
+    generation.state.datasetQueries![0].assetId = asset.id
     generation.state.datasetQueries![0].assetVersionId = asset.currentVersionId
     const reevaluation = createRun(generation.state, { id: 'rerate-frozen-query', mode: 'EVALUATE_ONLY' })
     expect(reevaluation.configSnapshot.inputs[0]).toMatchObject({ assetId: asset.id, assetVersionId: originalVersion.id, skillVersion: originalVersion.version, query: '制作管理层经营 PPT，结论先行。' })
@@ -229,5 +271,75 @@ describe('dataset execution input and immutable result contract', () => {
     expect(result.state.datasetExecutionRuns!.find(run => run.id === originalRun.id)).toEqual(originalRun)
     expect(result.state.datasets.find(dataset => dataset.id === originalRun.datasetId)!.caseIds).toEqual([])
     expect(validateEvolutionState(result.state)).toEqual([])
+  })
+
+  it('selects an exact aliased membership without sibling Traces and preserves legacy/shared membership behavior', () => {
+    const state = fixture(0)
+    const source = withTraceInput(state)
+    const sibling = { ...structuredClone(source), id: '2099001122334455667788', sequence: source.sequence + 1 }
+    state.traces.push(sibling)
+    state.cases.find(record => record.id === source.caseId)!.traceIds.push(sibling.id)
+    const dataset = state.datasets.find(record => record.id === 'dataset-manual-query-test')!
+    const membership = state.datasetMemberships!.find(record => record.datasetId === dataset.id)!
+    state.identityAliases = [...(state.identityAliases ?? []), { kind: 'trace', alias: 'trace-legacy-membership', canonicalId: source.id }]
+    membership.traceIds = ['trace-legacy-membership']
+    for (const mode of ['GENERATE_AND_EVALUATE', 'EVALUATE_ONLY'] as const) {
+      const inputs = selectDatasetExecutionInputs(state, dataset.id, mode, 'ALL')
+      expect(inputs.map(input => input.sourceTraceId)).toEqual([source.id])
+      expect(inputs[0].id).toBe(`trace:${source.id}`)
+      expect(inputs.map(input => input.sourceTraceId)).toEqual(datasetTraceRows(state, dataset).map(row => row.trace.id))
+    }
+    membership.scope = 'CASE_SHARED'
+    expect(selectDatasetExecutionInputs(state, dataset.id, 'GENERATE_AND_EVALUATE', 'ALL').map(input => input.sourceTraceId)).toContain(sibling.id)
+    state.datasetMemberships = state.datasetMemberships!.filter(record => record.datasetId !== dataset.id)
+    expect(selectDatasetExecutionInputs(state, dataset.id, 'EVALUATE_ONLY', 'ALL').map(input => input.sourceTraceId)).toContain(sibling.id)
+  })
+
+  it('does not assign an unrelated non-Skill asset to a Trace with no Skill', () => {
+    const state = fixture(0)
+    const source = withTraceInput(state)
+    state.cases.find(record => record.id === source.caseId)!.skillIds = []
+    state.traces.find(trace => trace.id === source.id)!.skillVersion = undefined
+    const input = selectDatasetExecutionInputs(state, 'dataset-manual-query-test', 'GENERATE_AND_EVALUATE', 'ALL')[0]
+    expect(input.skillId).toBeUndefined()
+    expect(input.assetId).toBeUndefined()
+    expect(input.assetVersionId).toBeUndefined()
+    expect(state.assetCatalog!.some(asset => !asset.skillId)).toBe(true)
+  })
+
+  it('keeps a newly generated output pending for reevaluation after an older output was assessed', () => {
+    const state = fixture()
+    const firstGeneration = applyItem(state, createRun(state), 0)
+    const firstEvaluation = applyItem(firstGeneration.state, createRun(firstGeneration.state, { id: 'evaluate-first-output', mode: 'EVALUATE_ONLY' }), 0)
+    expect(selectDatasetExecutionInputs(firstEvaluation.state, 'dataset-manual-query-test', 'EVALUATE_ONLY', 'PENDING')).toEqual([])
+    const later = '2026-10-14T04:00:00.000Z'
+    const secondGeneration = applyItem(firstEvaluation.state, createRun(firstEvaluation.state, { id: 'generate-second-output', at: later }), 0, later)
+    const pending = selectDatasetExecutionInputs(secondGeneration.state, 'dataset-manual-query-test', 'EVALUATE_ONLY', 'PENDING')
+    expect(pending).toHaveLength(1)
+    expect(pending[0]).toMatchObject({ sourceQueryId: state.datasetQueries![0].id, sourceTraceId: secondGeneration.item.traceId })
+    expect(pending[0].sourceTraceId).not.toBe(firstGeneration.item.traceId)
+    expect(selectDatasetExecutionInputs(secondGeneration.state, 'dataset-manual-query-test', 'GENERATE_AND_EVALUATE', 'PENDING')).toEqual([])
+    const secondEvaluation = applyItem(secondGeneration.state, createRun(secondGeneration.state, { id: 'evaluate-second-output', mode: 'EVALUATE_ONLY', scope: 'PENDING', at: later }), 0, later)
+    expect(selectDatasetExecutionInputs(secondEvaluation.state, 'dataset-manual-query-test', 'EVALUATE_ONLY', 'PENDING')).toEqual([])
+    expect(validateEvolutionState(secondEvaluation.state)).toEqual([])
+  })
+
+  it('normalizes recorded execution versions and never invents a missing historical version from the current Skill', () => {
+    const state = fixture(0)
+    const source = withTraceInput(state)
+    const record = state.cases.find(item => item.id === source.caseId)!
+    const asset = state.assetCatalog!.find(item => item.skillId === record.skillIds[0])!
+    const version = state.assetVersions!.find(item => item.assetId === asset.id)!
+    source.skillVersion = `legacy-skill-prefix-${version.version}`
+    let input = selectDatasetExecutionInputs(state, 'dataset-manual-query-test', 'EVALUATE_ONLY', 'ALL')[0]
+    expect(input).toMatchObject({ skillVersion: version.version, assetVersionId: version.id })
+    source.skillVersion = undefined
+    state.tracePackages = state.tracePackages.map(pkg => pkg.traceId === source.id ? { ...pkg, skillVersion: undefined } : pkg)
+    input = selectDatasetExecutionInputs(state, 'dataset-manual-query-test', 'EVALUATE_ONLY', 'ALL')[0]
+    expect(input.skillId).toBe(record.skillIds[0])
+    expect(state.skills.find(item => item.id === input.skillId)?.version).toBeTruthy()
+    expect(input.skillVersion).toBeUndefined()
+    expect(input.assetVersionId).toBeUndefined()
+    expect(createRun(state, { mode: 'EVALUATE_ONLY' }).items[0].input.skillVersion).toBeUndefined()
   })
 })
